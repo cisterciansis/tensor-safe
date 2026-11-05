@@ -1,0 +1,273 @@
+'use client';
+// While the app is open: finalized events on this workspace's accounts as a
+// toast (and a browser notification, if allowed). Best effort; the server's
+// webhooks are the reliable path. Also the owner's webhook settings.
+import { useEffect, useState } from 'react';
+import { Bell, X } from 'lucide-react';
+import { z } from 'zod';
+import { blockAlerts, formatAlert } from '@/lib/alerts';
+import { connect, type Chain } from '@/lib/chain';
+import { accountAddress, accountKey, type Workspace } from '@/lib/domain';
+
+// Only the latest blocks: a tab that slept doesn't replay a backlog.
+const CATCH_UP = 20;
+
+export function LiveAlerts({ workspace }: { workspace: Workspace | null }) {
+  const [toast, setToast] = useState('');
+  // One line per watched account, so the effect re-runs only when they change.
+  const watch = (workspace?.accounts ?? [])
+    .map((a) => [a.network, accountKey(accountAddress(a)), a.name].join('\t'))
+    .sort()
+    .join('\n');
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(''), 15_000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  useEffect(() => {
+    let stopped = false;
+    const apis: Chain[] = [];
+    const rows = watch ? watch.split('\n').map((l) => l.split('\t')) : [];
+    for (const network of ['finney', 'test'] as const) {
+      const names = new Map(
+        rows.filter(([n]) => n === network).map(([, key, name]) => [key, name]),
+      );
+      if (!names.size) continue;
+      connect(network)
+        .then(async (api) => {
+          apis.push(api);
+          if (stopped) return api.disconnect();
+          let last = 0;
+          let busy = false;
+          await api.rpc.chain.subscribeFinalizedHeads(async (head) => {
+            const target = head.number.toNumber();
+            if (busy) return;
+            busy = true;
+            try {
+              last = Math.max(last || target - 1, target - CATCH_UP);
+              while (!stopped && last < target) {
+                const block = last + 1;
+                const { alerts } = await blockAlerts(
+                  api,
+                  block,
+                  new Set(names.keys()),
+                );
+                last = block;
+                for (const a of alerts)
+                  show(
+                    formatAlert(a, {
+                      name: names.get(accountKey(a.account)) ?? '',
+                      network,
+                      block,
+                    }),
+                  );
+              }
+            } catch {
+              // retried from `last` on the next head
+            } finally {
+              busy = false;
+            }
+          });
+        })
+        .catch(() => {});
+    }
+    function show(text: string) {
+      setToast(text);
+      if (
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted'
+      )
+        try {
+          new Notification('Tensor Safe', { body: text });
+        } catch {
+          // some mobile browsers only notify from a service worker
+        }
+    }
+    return () => {
+      stopped = true;
+      for (const api of apis) void api.disconnect();
+    };
+  }, [watch]);
+  return toast ? (
+    <output
+      className="flash"
+      style={{ top: 'max(24px, env(safe-area-inset-top))', bottom: 'auto' }}
+    >
+      {toast}
+      <button aria-label="Dismiss alert" onClick={() => setToast('')}>
+        <X size={16} />
+      </button>
+    </output>
+  ) : null;
+}
+
+const responseSchema = z.object({
+  error: z.string().optional(),
+  details: z.array(z.string()).optional(),
+  enabled: z.boolean().optional(),
+  count: z.number().optional(),
+  webhooks: z.array(z.string()).optional(),
+  results: z
+    .array(z.object({ ok: z.boolean(), error: z.string().optional() }))
+    .optional(),
+});
+async function call(path: string, method = 'GET', body?: unknown) {
+  const response = await fetch(
+    path,
+    body === undefined
+      ? { method }
+      : {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+  );
+  const result = responseSchema.parse(await response.json());
+  if (!response.ok)
+    throw Error(
+      (result.error ?? 'Request failed') +
+        (result.details ? ': ' + result.details.join('; ') : ''),
+    );
+  return result;
+}
+
+/** Settings group: owners manage webhooks; members see only whether alerts are on. */
+export function AlertSettings({ workspace }: { workspace: Workspace | null }) {
+  const id = workspace?.id;
+  const owner = workspace?.role === 'owner';
+  const path = `/api/workspaces/${id}/alerts`;
+  const [saved, setSaved] = useState({ enabled: false, count: 0 });
+  const [enabled, setEnabled] = useState(false);
+  const [urls, setUrls] = useState('');
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [permission, setPermission] = useState(() =>
+    typeof Notification === 'undefined' ? 'denied' : Notification.permission,
+  );
+  useEffect(() => {
+    if (!id) return;
+    let alive = true;
+    call(`/api/workspaces/${id}/alerts`)
+      .then((r) => {
+        if (!alive) return;
+        setSaved({ enabled: !!r.enabled, count: r.count ?? 0 });
+        setEnabled(!!r.enabled);
+        setUrls((r.webhooks ?? []).join('\n'));
+      })
+      .catch((e) => alive && setStatus((e as Error).message));
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+  async function run(work: () => Promise<string>) {
+    setBusy(true);
+    try {
+      setStatus(await work());
+    } catch (e) {
+      setStatus((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!id) return null;
+  return (
+    <section className="group">
+      <div className="group-title">
+        <h2>Alerts</h2>
+        <span className="pill role">{saved.enabled ? 'On' : 'Off'}</span>
+      </div>
+      <div className="panel padded">
+        {owner ? (
+          <div className="form-stack">
+            <label className="cancel-choice">
+              <input
+                type="checkbox"
+                checked={enabled}
+                onChange={(e) => setEnabled(e.target.checked)}
+              />
+              Send alerts for this workspace’s accounts
+            </label>
+            <label>
+              Webhook URLs, one per line (up to 3)
+              <textarea
+                rows={3}
+                value={urls}
+                spellCheck={false}
+                autoComplete="off"
+                placeholder="https://discord.com/api/webhooks/…"
+                onChange={(e) => setUrls(e.target.value)}
+              />
+            </label>
+            <div className="action-bar">
+              <button
+                className="button primary"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    const r = await call(path, 'PUT', {
+                      enabled,
+                      webhooks: urls
+                        .split('\n')
+                        .map((u) => u.trim())
+                        .filter(Boolean),
+                    });
+                    setSaved({ enabled: !!r.enabled, count: r.count ?? 0 });
+                    return 'Alert settings saved.';
+                  })
+                }
+              >
+                Save
+              </button>
+              <button
+                className="button outline"
+                disabled={busy || !saved.count}
+                onClick={() =>
+                  run(async () => {
+                    const { results = [] } = await call(
+                      `${path}/test`,
+                      'POST',
+                      {},
+                    );
+                    return results
+                      .map(
+                        (r, i) =>
+                          `Webhook ${i + 1}: ${r.ok ? 'delivered' : r.error}`,
+                      )
+                      .join(' · ');
+                  })
+                }
+              >
+                Send test
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="muted">
+            Alerts are {saved.enabled ? 'on' : 'off'}
+            {saved.count
+              ? ` with ${saved.count} webhook${saved.count > 1 ? 's' : ''}`
+              : ''}
+            . The workspace owner manages them.
+          </p>
+        )}
+        {permission === 'default' && (
+          <button
+            className="list-button"
+            onClick={async () =>
+              setPermission(await Notification.requestPermission())
+            }
+          >
+            <Bell size={17} /> Show browser notifications while the app is open
+          </button>
+        )}
+        {status && <p className="notice-text">{status}</p>}
+      </div>
+      <p className="group-footer">
+        Finalized delayed-proxy announcements, proxy changes, proxy and multisig
+        activity, and transfers out of these accounts. Works with Discord, Slack
+        or any JSON webhook; Telegram through a bot relay URL. Open tabs also
+        show them here.
+      </p>
+    </section>
+  );
+}

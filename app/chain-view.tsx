@@ -9,18 +9,35 @@ import { RefreshCw } from 'lucide-react';
 import { connect, readAccount } from '@/lib/chain';
 import { readLeaseHistory, type LeasePayout } from '@/lib/lease-history';
 import { download } from './signing';
-import { formatUnits, type Account } from '@/lib/domain';
+import { Protection, type Announced, type Delegate } from './protection';
+import {
+  accountKey,
+  formatUnits,
+  type Account,
+  type Operation,
+} from '@/lib/domain';
+const delegatesOf = (proxies: unknown) =>
+  ((proxies as [Delegate[], unknown] | null)?.[0] ?? []) as Delegate[];
 const integer = BigInt;
+const BLOCK_SECONDS = 12;
+const duration = (blocks: number) => {
+  const minutes = Math.round((blocks * BLOCK_SECONDS) / 60);
+  return minutes < 90 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
+};
 export function AccountChain({
   account,
   onBalance,
   onPropose,
+  onCreate,
 }: {
   account: Account;
   onBalance: (amount: string) => void;
   onPropose: () => void;
+  /** Saves a ready-made proposal for co-signers; absent for viewers. */
+  onCreate?: (title: string, operations: Operation[]) => Promise<void>;
 }) {
   const [data, setData] = useState<Awaited<ReturnType<typeof readAccount>>>(),
+    [announced, setAnnounced] = useState<Announced[]>([]),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
     [stakes, setStakes] = useState<unknown>();
@@ -34,6 +51,28 @@ export function AccountChain({
       setData(result);
       onBalance(result.balance);
       const at = await api.at(result.hash);
+      // Calls a time-delayed proxy has announced for this account: the
+      // multisig can veto them until their delay passes.
+      const delegates = [
+        ...new Set(delegatesOf(result.proxies).map((d) => d.delegate)),
+      ];
+      const lists = await Promise.all(
+        delegates.map((d) => at.query.proxy.announcements(d)),
+      );
+      setAnnounced(
+        lists.flatMap((list, i) =>
+          (
+            (list.toJSON() as [Announced & { real: string }][] | null)?.[0] ??
+            []
+          )
+            .filter((a) => accountKey(a.real) === accountKey(result.address))
+            .map((a) => ({
+              delegate: delegates[i],
+              callHash: a.callHash,
+              height: a.height,
+            })),
+        ),
+      );
       const call = at.call.stakeInfoRuntimeApi?.getStakeInfoForColdkey;
       if (call) setStakes((await call(result.address)).toJSON());
     } catch (e) {
@@ -86,19 +125,125 @@ export function AccountChain({
               <Tau /> + network fee
             </strong>
           </div>
-          <h4 className="section-label">Proxies</h4>
+          <h4 className="section-label">Delegates</h4>
+          {delegatesOf(data.proxies).length ? (
+            <div className="delegate-list">
+              {delegatesOf(data.proxies).map((d) => (
+                <div
+                  className="detail-row"
+                  key={d.delegate + d.proxyType + d.delay}
+                >
+                  <Copyable
+                    value={d.delegate}
+                    network={account.network}
+                    kind="account"
+                    label="delegate"
+                  />
+                  <span>{d.proxyType}</span>
+                  <span className={d.delay ? 'muted' : 'status danger'}>
+                    {d.delay
+                      ? `${d.delay} blocks ≈ ${duration(d.delay)} to veto`
+                      : 'acts instantly'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="muted">No delegates: only the multisig can act.</p>
+          )}
+          {announced.length > 0 && (
+            <>
+              <h4 className="section-label">Announced calls waiting</h4>
+              {announced.map((a) => {
+                const delay = Math.min(
+                  ...delegatesOf(data.proxies)
+                    .filter((d) => d.delegate === a.delegate)
+                    .map((d) => d.delay),
+                );
+                const ready = a.height + delay;
+                return (
+                  <div className="detail-row" key={a.delegate + a.callHash}>
+                    <span>
+                      <Copyable value={a.callHash} label="call hash" /> by{' '}
+                      <Copyable
+                        value={a.delegate}
+                        network={account.network}
+                        kind="account"
+                        label="delegate"
+                      />
+                    </span>
+                    <span
+                      className={
+                        ready > data.block ? 'status' : 'status danger'
+                      }
+                    >
+                      {ready > data.block
+                        ? `executable in ≈ ${duration(ready - data.block)}`
+                        : 'executable now'}
+                    </span>
+                    {onCreate && (
+                      <button
+                        className="button outline"
+                        onClick={() =>
+                          onCreate(
+                            `Veto announced call ${a.callHash.slice(0, 10)}…`,
+                            [
+                              {
+                                kind: 'rejectAnnouncement',
+                                delegate: a.delegate,
+                                callHash: a.callHash,
+                              },
+                            ],
+                          )
+                        }
+                      >
+                        Veto
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              <p className="muted">
+                A veto is itself a multisig action: co-signers must reach the
+                threshold before the delay ends.
+              </p>
+            </>
+          )}
+          <div className="action-bar">
+            <button className="button outline" onClick={onPropose}>
+              Manage proxy permissions
+            </button>
+            {onCreate && delegatesOf(data.proxies).length > 0 && (
+              <button
+                className="button outline destructive"
+                onClick={() => {
+                  if (
+                    confirm(
+                      'Create a proposal that revokes every delegate of this account? Co-signers still need to approve it.',
+                    )
+                  )
+                    void onCreate('Emergency: revoke all delegates', [
+                      { kind: 'removeProxies' },
+                    ]);
+                }}
+              >
+                Emergency: revoke all delegates
+              </button>
+            )}
+          </div>
+          <Protection
+            account={account}
+            delegates={delegatesOf(data.proxies)}
+            announced={announced}
+            onCreate={onCreate}
+            onChanged={refresh}
+          />
           <details className="technical-review">
-            <summary>
-              {(data.proxies as [unknown[]] | null)?.[0]?.length || 'No'}{' '}
-              delegated permission(s)
-            </summary>
+            <summary>Raw proxy state</summary>
             <pre className="code-box">
               {JSON.stringify(data.proxies, null, 2)}
             </pre>
           </details>
-          <button className="button outline" onClick={onPropose}>
-            Manage proxy permissions
-          </button>
           <h4 className="section-label">On-chain multisig queue</h4>
           <details className="technical-review">
             <summary>

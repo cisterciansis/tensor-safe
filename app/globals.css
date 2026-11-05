@@ -2949,3 +2949,92 @@ td strong {
   margin-left: 0;
   flex-shrink: 0;
 }
+
+/* ─── Risk review (before approving) ─────────────────────────────────── */
+.risk-review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0;
+}
+.risk-review h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label-2);
+}
+.risk {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--label);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.risk.warn {
+  background: var(--amber-soft);
+}
+.risk.warn > svg {
+  color: var(--amber);
+}
+.risk > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--label-2);
+}
+.risk span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.risk small {
+  color: var(--label-2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.button.destructive {
+  color: var(--red);
+}
+.delegate-list .detail-row {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+/* ─── Protection: delayed hot key, guardian, rotation ────────────────── */
+.protection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 16px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.protection .section-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.protection > .muted {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.guardian-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--r-sm);
+  background: var(--red-soft);
+}
+.guardian-actions strong {
+  width: 100%;
+  font-size: 13px;
+}

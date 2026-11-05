@@ -1,4 +1,4 @@
-// Bittensor account formats from RaoFoundation/subtensor#3220 (not yet live; gated by metadata):
+// Bittensor account formats from RaoFoundation/subtensor#3220 (live from runtime 488; gated by metadata):
 // `tao_` receiving descriptors for rotating (hashed) wallets and the
 // registration-free off-curve "safe" multisig derivation.
 import { ed25519, ristretto255 } from '@noble/curves/ed25519';

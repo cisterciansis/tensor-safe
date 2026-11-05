@@ -34,6 +34,7 @@ import {
   addressSchema,
   type Account,
   type Proposal,
+  type Workspace,
 } from '@/lib/domain';
 import {
   metadataProof,
@@ -58,11 +59,13 @@ export default function Signing({
   proposal,
   onClose,
   command,
+  workspace,
 }: {
   account: Account;
   proposal: Proposal;
   onClose: () => void;
   command: (v: unknown) => Promise<unknown>;
+  workspace?: Workspace | null;
 }) {
   const [address, setAddress] = useState(''),
     [mode, setMode] = useState<'extension' | 'vault' | 'cli'>(
@@ -310,7 +313,11 @@ export default function Signing({
             label="account address"
           />
         </div>
-        <TransactionReview account={account} proposal={proposal} />
+        <TransactionReview
+          account={account}
+          proposal={proposal}
+          workspace={workspace}
+        />
         <label className="cancel-choice">
           <input
             type="checkbox"

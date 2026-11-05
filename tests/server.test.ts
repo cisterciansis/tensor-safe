@@ -2,6 +2,8 @@
 // sign-in, sessions and signed changes over HTTP. No network access needed.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,6 +30,9 @@ const server = process.env.TEST_ORIGIN
         PORT: String(port),
         PUBLIC_ORIGIN: origin,
         DATABASE_PATH: join(dir, 'test.db'),
+        RPC_TEST: 'wss://node.example:9944',
+        // Sealed at rest, so the alert test below can check webhook URLs are too.
+        DATA_KEY: randomBytes(32).toString('base64'),
       },
       stdio: ['ignore', 'pipe', 'inherit'],
       // Own process group: npx and tsx fork children that must all stop.
@@ -76,6 +81,22 @@ async function signIn(pair = alice, signer = pair) {
 
 try {
   assert.equal((await call('/api/workspaces')).status, 401);
+
+  // The operator's RPC reaches the browser config and is the only one the CSP allows.
+  if (server) {
+    const config = await fetch(origin + '/api/config');
+    assert.equal(config.headers.get('cache-control'), 'no-store');
+    assert.equal(
+      ((await config.json()) as { rpc: { test: { ws: string } } }).rpc.test.ws,
+      'wss://node.example:9944',
+    );
+    const csp = config.headers.get('content-security-policy')!;
+    assert.match(
+      csp,
+      / wss:\/\/node\.example:9944 https:\/\/node\.example:9944(;| )/,
+    );
+    assert.doesNotMatch(csp, /test\.finney\.opentensor\.ai/);
+  }
 
   // A signature from the wrong key fails, and the challenge is single use.
   const { json: ch } = await call('/api/session/challenge', {
@@ -363,6 +384,85 @@ try {
     400,
   );
 
+  // Alerts: only the owner writes or reads webhook URLs; members see on/off.
+  const alerts = `${path}/alerts`;
+  const put = (value: unknown, cookie = session, extra = {}) =>
+    fetch(origin + alerts, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie, ...extra },
+      body: JSON.stringify(value),
+    });
+  const secret = 'https://93.184.215.14/hooks/secret-token';
+  for (const webhooks of [
+    ['http://93.184.215.14/hook'],
+    ['https://127.0.0.1/hook'],
+    ['https://[::1]/hook'],
+    ['https://169.254.169.254/latest'],
+    ['https://[::ffff:a9fe:a9fe]/latest'],
+    ['https://10.0.0.1/hook'],
+    ['https://93.184.215.14:8443/hook'],
+    [
+      'https://a.example/1',
+      'https://a.example/2',
+      'https://a.example/3',
+      'https://a.example/4',
+    ],
+  ])
+    assert.equal(
+      (await put({ enabled: true, webhooks })).status,
+      400,
+      webhooks[0],
+    );
+  assert.equal(
+    (await put({ enabled: true, webhooks: [], extra: 1 })).status,
+    400,
+  );
+  assert.equal(
+    (await put({ enabled: true, webhooks: [secret] }, daveSession)).status,
+    403,
+  );
+  assert.equal(
+    (await put({ enabled: true, webhooks: [secret] }, bobSession)).status,
+    403,
+  );
+  assert.equal(
+    (
+      await put({ enabled: true, webhooks: [secret] }, session, {
+        Origin: 'https://evil.example',
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await put({ enabled: true, webhooks: [secret] })).status, 200);
+  const owned = await fetch(origin + alerts, { headers: { Cookie: session } });
+  assert.deepEqual(await owned.json(), {
+    enabled: true,
+    count: 1,
+    webhooks: [secret],
+  });
+  const seen = await fetch(origin + alerts, {
+    headers: { Cookie: bobSession },
+  });
+  assert.equal(seen.status, 200);
+  const seenText = await seen.text();
+  assert.deepEqual(JSON.parse(seenText), { enabled: true, count: 1 });
+  assert.doesNotMatch(seenText, /secret-token/);
+  const eve = (await signIn(keyring.addFromUri('//Eve'))).cookie;
+  assert.equal(
+    (await fetch(origin + alerts, { headers: { Cookie: eve } })).status,
+    404,
+  );
+  assert.equal((await call(`${alerts}/test`, {}, bobSession)).status, 403);
+  if (server) {
+    const store = new DatabaseSync(join(dir, 'test.db'), { readOnly: true });
+    const row = store
+      .prepare('SELECT webhooks FROM alerts WHERE workspace_id=?')
+      .get(id) as { webhooks: string };
+    store.close();
+    assert.match(row.webhooks, /^enc:v1:/);
+    assert.doesNotMatch(row.webhooks, /secret-token|93\.184/);
+  }
+
   // Signing out ends the session.
   const out = await fetch(origin + '/api/session', {
     method: 'DELETE',
@@ -371,7 +471,7 @@ try {
   assert.equal(out.status, 200);
   assert.equal((await call('/api/workspaces', undefined, session)).status, 401);
   console.log(
-    'PASS wallet sign-in, single-use challenges, sessions, origin checks, signed changes, replay rejection and member roles',
+    'PASS wallet sign-in, single-use challenges, sessions, origin checks, signed changes, replay rejection, member roles and alert settings',
   );
 } finally {
   if (server?.pid) process.kill(-server.pid, 'SIGTERM');

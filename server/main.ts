@@ -3,20 +3,21 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
+import { setRpc } from '@/lib/chain';
+import { rpcFromEnv } from '@/lib/rpc';
 import { ORIGIN, SECURE, openStore } from '@/lib/server';
 import { challenge, current, signIn, signOut } from './session';
 import { createWorkspace, listWorkspaces } from './workspaces';
 import { getWorkspace, updateWorkspace } from './workspace';
+import { getAlerts, putAlerts, testAlerts } from './alerts';
+import { startWatcher } from './watch';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const STATIC_DIR = process.env.STATIC_DIR;
-const RPC = [
-  'wss://entrypoint-finney.opentensor.ai',
-  'https://entrypoint-finney.opentensor.ai',
-  'wss://test.finney.opentensor.ai',
-  'https://test.finney.opentensor.ai',
-];
-// Scripts and data only from this origin and the Bittensor RPC endpoints.
+// Throws at startup on a malformed RPC_* URL; unset means the public RPC.
+const RPC = rpcFromEnv(process.env);
+setRpc(RPC);
+// Scripts and data only from this origin and the configured RPC endpoints.
 const SECURITY_HEADERS: Record<string, string> = {
   'Content-Security-Policy': [
     "default-src 'self'",
@@ -24,7 +25,7 @@ const SECURITY_HEADERS: Record<string, string> = {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
-    `connect-src 'self' ${RPC.join(' ')}`,
+    `connect-src 'self' ${RPC.finney.ws} ${RPC.finney.http} ${RPC.test.ws} ${RPC.test.http}`,
     "media-src 'self' blob:",
     "worker-src 'self' blob:",
     "object-src 'none'",
@@ -53,6 +54,8 @@ const TYPES: Record<string, string> = {
 };
 const UUID =
   /^\/api\/workspaces\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+const ALERTS =
+  /^\/api\/workspaces\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/alerts(\/test)?$/;
 
 // Fixed-window limit per client; enough to blunt sign-in abuse. Memory is
 // bounded by evicting the oldest windows, never by resetting everyone.
@@ -84,6 +87,14 @@ function clientKey(ip: string) {
 function route(request: Request): Promise<Response> | Response {
   const { pathname } = new URL(request.url);
   const { method } = request;
+  // The browser learns the operator's endpoints here; the CSP allows only these.
+  if (pathname === '/api/config')
+    return method === 'GET'
+      ? Response.json(
+          { rpc: { finney: { ws: RPC.finney.ws }, test: { ws: RPC.test.ws } } },
+          { headers: { 'Cache-Control': 'no-store' } },
+        )
+      : notAllowed();
   if (pathname === '/api/session/challenge' && method === 'POST')
     return challenge(request);
   if (pathname === '/api/session')
@@ -107,6 +118,20 @@ function route(request: Request): Promise<Response> | Response {
       : method === 'POST'
         ? updateWorkspace(request, workspace)
         : notAllowed();
+  const alerts = pathname.match(ALERTS);
+  if (alerts)
+    return alerts[2]
+      ? method !== 'POST'
+        ? notAllowed()
+        : // Each test sends real requests out; a few per workspace a minute.
+          limited(`${alerts[1]}:alert-test`, 5)
+          ? Response.json({ error: 'Too many requests' }, { status: 429 })
+          : testAlerts(request, alerts[1])
+      : method === 'GET'
+        ? getAlerts(request, alerts[1])
+        : method === 'PUT'
+          ? putAlerts(request, alerts[1])
+          : notAllowed();
   return Response.json({ error: 'Not found' }, { status: 404 });
 }
 const notAllowed = () =>
@@ -173,6 +198,9 @@ if (new URL(ORIGIN).origin !== ORIGIN)
     'PUBLIC_ORIGIN must be a bare origin, e.g. https://safe.example.com',
   );
 await openStore();
+// One watcher per deployment: on by default when serving the build, WATCHER=0 to disable.
+if (process.env.WATCHER ? process.env.WATCHER !== '0' : STATIC_DIR)
+  startWatcher();
 createServer(async (req, res) => {
   let response: Response;
   try {

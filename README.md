@@ -18,9 +18,9 @@ A Safe-inspired, non-custodial Bittensor treasury workspace: a React single-page
 
 This is research-lab software, not an audited custody product. No real funds were moved during development. Hardware-device operation and a funded multi-party testnet lifecycle still need validation.
 
-Ordinary owner emission credits have no dedicated runtime event. **Automatic archive reconstruction is implemented for stable, unleased subnets on verified runtimes 454 and 486.** Sync runs in 16-block durable checkpoints, checks exact fixed-point owner-cut accrual and epoch drains, and rejects lease, ownership, registration, runtime or privileged-storage transitions. The configured RPC must retain the requested archive. Unsupported intervals use an explicitly declared, independently reconciled amount and source reference. Neither path infers revenue from balance growth or an APY timer. Auto-locked credits are recorded as earned, not necessarily spendable; a payout still requires available stake. Native lease history loads 25 finalized blocks per page and follows canonical parent hashes to genesis. Exports state their loaded range; archive availability determines how far back scanning can proceed.
+Ordinary owner emission credits have no dedicated runtime event. **Automatic archive reconstruction is implemented for stable, unleased subnets on verified runtimes 454, 486 and 488.** Sync runs in 16-block durable checkpoints, checks exact fixed-point owner-cut accrual and epoch drains, and rejects lease, ownership, registration, runtime or privileged-storage transitions. The configured RPC must retain the requested archive. Unsupported intervals use an explicitly declared, independently reconciled amount and source reference. Neither path infers revenue from balance growth or an APY timer. Auto-locked credits are recorded as earned, not necessarily spendable; a payout still requires available stake. Native lease history loads 25 finalized blocks per page and follows canonical parent hashes to genesis. Exports state their loaded range; archive availability determines how far back scanning can proceed.
 
-Advanced proxy operations (announcements, delayed execution, pure proxies and beneficiary-specific calls) use reviewed SCALE calls; dedicated guided forms are not provided. External accounts must supply their exact multisig preimage. Mainnet and testnet genesis hashes are pinned.
+Vetoing announcements, revoking delegates and rotating keys have guided flows (see Protection). Other advanced proxy operations (announcing, delayed execution, pure proxies and beneficiary-specific calls) use reviewed SCALE calls. External accounts must supply their exact multisig preimage. Mainnet and testnet genesis hashes are pinned.
 
 Workspace roles never grant on-chain signing authority. Sign-in needs a browser wallet that signs messages; ML-DSA, Falcon and rotating keys can't sign in yet, so their owners sign in with any ordinary account and approve multisig actions with btcli.
 
@@ -62,7 +62,7 @@ Without Docker: `npm ci && npm run build`, then run `PUBLIC_ORIGIN=https://your.
 - `lib/domain.ts`: strict boundary schemas, address identity, integer math, interval rules and signed-record checks.
 - `lib/chain.ts`: metadata-aware call construction, multisig lifecycle and finalized outcome verification.
 - `lib/auth.ts`: the exact sign-in and signed-change messages wallets sign, shared by browser and server.
-- `lib/accrual.ts`: bounded, runtime-allowlisted (454, 486) archive reconstruction with continuity and ownership checks.
+- `lib/accrual.ts`: bounded, runtime-allowlisted (454, 486, 488) archive reconstruction with continuity and ownership checks.
 - `lib/offline.ts`: metadata proofs and strict signed-payload verification.
 - `server/`: `node:http` server (`main.ts`), wallet sessions (`session.ts`), workspace commands (`workspace.ts`, `workspaces.ts`) and storage (`db.ts`: SQLite, or Postgres when `DATABASE_URL` is set). Each state update uses a version compare-and-swap and one transaction holding the audit record, settlement evidence and signed-change nonce.
 - `db/migrations`, `db/migrations-pg`: numbered SQL applied at startup.
@@ -85,7 +85,7 @@ Runtime upgrades require fresh proposal review. Pending old-runtime proposals ma
 
 ## Quantum-safe wallets (subtensor#3220)
 
-Support for the ML-DSA-65, Falcon-512/1024 and rotating ("hashed") wallet types is built in and switches on per network from runtime metadata. The protocol change is merged for runtime 487; mainnet and testnet still run 486, so it stays off there, and nothing falls back to a weaker path. Rotating-wallet registration also waits for governance to enable hashed accounts.
+Support for the ML-DSA-65, Falcon-512/1024 and rotating ("hashed") wallet types is built in and switches on per network from runtime metadata. Mainnet and testnet run runtime 488, where the quantum-safe multisig calls are live; the derivation is checked against the v488 source and its golden vector. Nothing falls back to a weaker path. Rotating-wallet registration waits for governance to enable hashed accounts (`HashedAccountsEnabled` is still false).
 
 - **Addresses.** Every address field accepts SS58 or a `tao_` receiving address (60 or 103 characters). A `tao_` address is checksum-verified and resolved to its permanent account; the descriptor is kept with the contact or signer. Paying, adding as a co-signer, or granting a proxy to a `tao_` account requires its finalized registration on that network.
 - **Quantum-safe multisig.** New accounts can use the registration-free off-curve derivation (`Multisig.*_safe`), which no raw Sr25519/Ed25519 key can sign for. The derivation is identity: stored accounts without a mode stay legacy and are never reinterpreted. The server refuses to record a safe account on a network without the safe calls. Only a quorum that always includes quantum-resistant members is quantum-resistant.
@@ -109,14 +109,46 @@ Support for the ML-DSA-65, Falcon-512/1024 and rotating ("hashed") wallet types 
 | `DATA_KEY`           | Optional base64 32-byte key. Workspace state and audit details are then AES-256-GCM sealed at rest.       |
 | `TRUST_PROXY`        | Set behind a TLS proxy so rate limits use `X-Forwarded-For`.                                              |
 | `DB_DIR`             | Directory holding `migrations/` and `migrations-pg/` (default `./db`).                                    |
+| `RPC_FINNEY`         | Optional mainnet subtensor `wss://` endpoint (`ws://` only for localhost). Default: the public RPC.       |
+| `RPC_TEST`           | The same for testnet.                                                                                     |
+| `RPC_*_HTTP`         | Optional HTTPS URL for the server's own calls. Default: the `wss://` URL's host and path over `https://`. |
+| `WATCHER`            | `0` turns the alert watcher off, `1` on. Default: on when `STATIC_DIR` is set, off in `npm run dev`.      |
 
-Responses carry a strict Content-Security-Policy (scripts only from this origin; network only to this origin and the Bittensor RPC endpoints), frame denial and no-referrer. For the attested deployment on AWS Nitro Enclaves via Caution, see `docs/deploy-caution.md`.
+By default the public opentensor RPC sees which wallets and treasuries users look at; your own node keeps those queries private. Browsers connect to `RPC_FINNEY`/`RPC_TEST` directly (it needs a publicly trusted certificate) and learn it from `GET /api/config`. A malformed URL stops startup, and the pinned genesis hashes still reject a node on the wrong chain.
+
+Responses carry a strict Content-Security-Policy (scripts only from this origin; network only to this origin and the configured RPC endpoints), frame denial and no-referrer. For the attested deployment on AWS Nitro Enclaves via Caution, see `docs/deploy-caution.md`.
 
 Cryptographic operations use the Polkadot libraries' JavaScript implementations; no WebAssembly is compiled at runtime.
 
 Research and pinned source references: `docs/chain-research.md`, `docs/accounting-research.md`, `docs/signing-research.md`.
 
 The optional `inspect_treasury_workspace` WebMCP tool exposes the current read-only state. Its runtime registration could not be exercised because this environment did not provide a supported WebMCP validation context. Browser checks used the local development and production servers with mock wallet extensions; hardware wallets and Polkadot Vault have not been exercised on real devices.
+
+## Protection: delayed keys, guardians and rotation
+
+A watcher-style withdrawal delay, built from the native proxy pallet rather than a contract. Each account's chain view has a Protection panel:
+
+- **Delayed hot key.** Proposes `addProxy(key, Any, delay)` with a 1, 12 or 24 hour delay. The key can act for the account alone, but every call must first be announced (`proxy.announce`) and can only run after the delay. Only `Any` proxies can announce on subtensor.
+- **Guardian.** Proposes `addProxy(key, NonFungible, 0)`. The runtime filter lets this type call `proxy.rejectAnnouncement` and `removeProxies` but not move or lock TAO or alpha. It keeps subnet-admin and weight permissions, so choose someone you trust with those. A connected guardian wallet vetoes an announcement or revokes every delegate in one signature (`proxy.proxy(account, rejectAnnouncement | removeProxies)`), with no multisig round. The app waits for finality and checks `ProxyExecuted`.
+- **Veto and revoke through the multisig.** Each announced call is listed with its time to executable and a **Veto** button that proposes `rejectAnnouncement`. **Revoke all delegates** proposes `removeProxies`.
+- **Rotate.** One atomic batch rejects the old key's pending announcements, removes it, and adds a fresh key of the same type with a delay you choose (rotation is a good moment to give an instant key a veto window).
+
+Before any approval, the review lists risk signals for the proposal. Warnings cover moving 60% or more of the free balance in one call, 30% or more within 72 hours, a recipient that matches a known address on its first and last four characters but is a different address (address poisoning), and granting `Any`/`NonTransfer`/`Transfer`/`SmallTransfer` with no delay. First-time recipients, a payment that follows a small test payment, and custom calls are flagged for information. Rules are in `lib/risk.ts`; they inform and never block.
+
+## Alerts
+
+Owners get a message when something security-relevant finalizes on a workspace account, in time to act inside a time-delayed proxy's window (veto with `proxy.rejectAnnouncement`, revoke the delegate):
+
+- `proxy.Announced` for the account (highest priority): delegate, call hash and the block it becomes executable (announcement height plus that delegate's delay from `proxy.proxies`).
+- `proxy.ProxyAdded` / `ProxyRemoved`, and `proxy.ProxyExecuted` when a proxy call ran for the account.
+- `multisig.NewMultisig`, `MultisigApproval`, `MultisigExecuted` (ok or failed) and `MultisigCancelled`.
+- `balances.Transfer` out of the account.
+
+In Settings, the owner turns alerts on and adds up to 3 `https://` webhook URLs (Discord, Slack or any JSON endpoint; Telegram through a bot-relay URL). Members see only whether alerts are on. URLs are bearer secrets: sealed with `DATA_KEY`, never shown to members or logged. Each POST carries `content` and `text` (the same short message) and a structured `event`. The server resolves the host, refuses private, loopback, link-local, metadata and other non-public IPv4/IPv6 ranges, connects to the checked address, follows no redirects and gives up after 5 s. **Send test** checks the setup.
+
+The watcher (`server/watch.ts`) follows finalized heads with one WebSocket per network and processes every block in order. It stores the last block per network and backfills after a restart or reconnect, up to 300 blocks; a longer gap is logged and skipped. Deliveries are deduplicated per (network, block, event, webhook) in the database. With several app instances, run the watcher in one only (`WATCHER=0` on the others). While the app is open, the browser also follows the current workspace's accounts and shows a toast, plus a browser notification if you allow it.
+
+Public nodes prune state after a few hundred blocks. If a delegate's delay at the announcement block is no longer available, the current `proxy.proxies` value is used.
 
 ## Guided owner and validator administration
 

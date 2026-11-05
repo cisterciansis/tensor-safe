@@ -102,6 +102,17 @@ const sn8 = {
 assert.equal(ownerCredit(sn8, sn8, 9392135), 0n);
 assert.throws(() => ownerCredit(sn8, { ...sn8, accrued: undefined }, 9392135));
 assert.throws(() => ownerCredit(sn73, { ...sn73, spec: 454 }, 9392080));
+// Runtime 488 keeps the 486 rule; a 486/488 interval is still a runtime change.
+const sn73v488 = { ...sn73, spec: 488 };
+assert.equal(
+  ownerCredit(
+    sn73v488,
+    { ...sn73v488, pending: '1979999994', accrued: '1081167669141333' },
+    9392080,
+  ),
+  0n,
+);
+assert.throws(() => ownerCredit(sn73, sn73v488, 9392080));
 console.log(
-  'PASS runtime 454/486 fixed-point rounding, epoch credit, running total, disabled emission and unsupported interval rejection',
+  'PASS runtime 454/486/488 fixed-point rounding, epoch credit, running total, disabled emission and unsupported interval rejection',
 );

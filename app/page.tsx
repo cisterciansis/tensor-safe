@@ -66,6 +66,7 @@ import {
 } from '@/components/ui/dialog';
 import Forms, { type FormKind } from './forms';
 import Signing, { download } from './signing';
+import { AlertSettings, LiveAlerts } from './live-alerts';
 import { AccountChain, NativeCrowdloan } from './chain-view';
 import {
   accountAddress,
@@ -793,6 +794,28 @@ export default function Home() {
                         setBalances((v) => ({ ...v, [account.id]: amount }))
                       }
                       onPropose={() => open('transaction', account.id)}
+                      onCreate={
+                        editable
+                          ? async (title, operations) => {
+                              const id = crypto.randomUUID();
+                              try {
+                                await command({
+                                  action: 'propose',
+                                  id,
+                                  accountId: account.id,
+                                  title,
+                                  operations,
+                                });
+                                const created = current.current?.proposals.find(
+                                  (p) => p.id === id,
+                                );
+                                if (created) setSigning(created);
+                              } catch (e) {
+                                setError((e as Error).message);
+                              }
+                            }
+                          : undefined
+                      }
                     />
                   </section>
                 </>
@@ -1276,6 +1299,7 @@ export default function Home() {
                       )}
                     </div>
                   </Group>
+                  <AlertSettings workspace={workspace} />
                   <Group title="Data">
                     <div className="list">
                       <button
@@ -1426,6 +1450,7 @@ export default function Home() {
           </footer>
         </div>
       </SidebarInset>
+      <LiveAlerts workspace={workspace} />
       {notice && (
         <output className="flash">
           {notice}
@@ -1454,6 +1479,7 @@ export default function Home() {
           account={accounts.find((a) => a.id === signing.accountId)!}
           onClose={() => setSigning(null)}
           command={command}
+          workspace={workspace}
         />
       )}
       <Dialog open={receive} onOpenChange={setReceive}>

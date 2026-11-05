@@ -96,7 +96,12 @@ export default function Forms({
       selected ?? workspace?.agreements[0]?.id ?? '',
     ),
     [opKind, setOpKind] =
-      useState<Exclude<Operation['kind'], 'control' | 'children'>>('transfer'),
+      useState<
+        Exclude<
+          Operation['kind'],
+          'control' | 'children' | 'rejectAnnouncement' | 'removeProxies'
+        >
+      >('transfer'),
     [proxyType, setProxyType] = useState('Staking'),
     [delay, setDelay] = useState('0'),
     [limit, setLimit] = useState(''),
@@ -203,7 +208,6 @@ export default function Forms({
           limitPrice: parseUnits(limit),
         };
       case 'addProxy':
-      case 'removeProxy':
         return {
           kind: opKind,
           delegate: address,
@@ -211,6 +215,13 @@ export default function Forms({
             Operation,
             { kind: 'addProxy' }
           >['proxyType'],
+          delay: Number(delay),
+        };
+      case 'removeProxy':
+        return {
+          kind: opKind,
+          delegate: address,
+          proxyType,
           delay: Number(delay),
         };
       case 'custom':
@@ -920,14 +931,7 @@ export default function Forms({
                 <Choice
                   value={opKind}
                   disabled={existing}
-                  onChange={(e) =>
-                    setOpKind(
-                      e.target.value as Exclude<
-                        Operation['kind'],
-                        'control' | 'children'
-                      >,
-                    )
-                  }
+                  onChange={(e) => setOpKind(e.target.value as typeof opKind)}
                 >
                   <option value="transfer">Send TAO</option>
                   <option value="alpha">Transfer staked alpha</option>
@@ -1011,6 +1015,8 @@ export default function Forms({
                         'Staking',
                         'Transfer',
                         'NonTransfer',
+                        'NonFungible',
+                        'NonCritical',
                         'SubnetLeaseBeneficiary',
                       ].map((t) => (
                         <option key={t}>{t}</option>

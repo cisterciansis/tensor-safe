@@ -12,7 +12,7 @@
     "start": "node dist/server/main.js",
     "lint": "oxlint",
     "format": "oxfmt",
-    "test": "tsx tests/core.test.ts && tsx tests/reconciliation.test.ts && python3 tests/ledger.test.py && tsx tests/accrual.test.ts && tsx tests/lease-history.test.ts && tsx tests/controls.test.ts && tsx tests/wallets.test.ts && tsx tests/auth.test.ts && tsx tests/server.test.ts",
+    "test": "tsx tests/core.test.ts && tsx tests/rpc.test.ts && tsx tests/reconciliation.test.ts && python3 tests/ledger.test.py && tsx tests/accrual.test.ts && tsx tests/lease-history.test.ts && tsx tests/controls.test.ts && tsx tests/wallets.test.ts && tsx tests/auth.test.ts && tsx tests/server.test.ts && tsx tests/risk.test.ts && tsx tests/alerts.test.ts",
     "check": "tsc --noEmit && oxlint",
     "test:chain": "tsx tests/chain.integration.ts && tsx tests/signature.integration.ts && tsx tests/accrual.integration.ts",
     "release:manifest": "node scripts/release-manifest.mjs"

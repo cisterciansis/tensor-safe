@@ -100,6 +100,11 @@ enclave "main" {
       DATABASE_URL = env::vault("DATABASE_URL")
       # base64 of 32 random bytes; never in the image or this file.
       DATA_KEY = env::vault("DATA_KEY")
+      # Optional: your own subtensor node, so no third-party RPC sees queries
+      # (docs/deploy-caution.md). Browsers use RPC_FINNEY directly; the server
+      # can reach the same node privately inside the VPC.
+      # RPC_FINNEY      = "wss://rpc.example.com"
+      # RPC_FINNEY_HTTP = "https://subtensor.internal.example:9944"
     }
   }
 }

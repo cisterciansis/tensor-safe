@@ -33,6 +33,34 @@ try {
     { kind: 'alpha', to: other, hotkey: other, netuid: 1, amount: '2' },
   ]);
   assert.equal(batch.method.method, 'batchAll');
+  // Veto and emergency revoke encode against the live proxy pallet.
+  const callHash = '0x' + 'ab'.repeat(32);
+  const veto = buildCall(api, [
+    { kind: 'rejectAnnouncement', delegate: other, callHash },
+  ]);
+  assert.equal(veto.method.method, 'rejectAnnouncement');
+  assert.equal(veto.method.args[1].toHex(), callHash);
+  assert.equal(
+    buildCall(api, [{ kind: 'removeProxies' }]).method.method,
+    'removeProxies',
+  );
+  // A guardian wraps the veto in proxy.proxy for the real account.
+  const guarded = api.tx.proxy.proxy(address, null, veto);
+  assert.equal(guarded.method.method, 'proxy');
+  assert.equal(guarded.method.args[2].toHex(), veto.method.toHex());
+  // Rotation: cancel, remove and re-add in one atomic batch.
+  const rotation = buildCall(api, [
+    { kind: 'rejectAnnouncement', delegate: other, callHash },
+    { kind: 'removeProxy', delegate: other, proxyType: 'Any', delay: 3600 },
+    { kind: 'addProxy', delegate: address, proxyType: 'Any', delay: 3600 },
+  ]);
+  assert.equal(rotation.method.method, 'batchAll');
+  assert.equal(
+    buildCall(api, [
+      { kind: 'addProxy', delegate: other, proxyType: 'NonFungible', delay: 0 },
+    ]).method.args[1].toString(),
+    'NonFungible',
+  );
   const stake = buildCall(api, [
     {
       kind: 'stake',

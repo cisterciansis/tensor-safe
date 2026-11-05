@@ -1,6 +1,8 @@
 'use client';
 import { controls } from '@/lib/controls';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, Info } from 'lucide-react';
+import type { AccountInfo } from '@polkadot/types/interfaces';
 import type { Option } from '@polkadot/types';
 import type { Multisig } from '@polkadot/types/interfaces';
 import { connect } from '@/lib/chain';
@@ -10,17 +12,53 @@ import {
   formatUnits,
   type Account,
   type Proposal,
+  type Workspace,
 } from '@/lib/domain';
+import { riskSignals } from '@/lib/risk';
 import { Copyable } from '@/components/copyable';
 
 const integer = BigInt;
 export function TransactionReview({
   account,
   proposal,
+  workspace,
 }: {
   account: Account;
   proposal: Proposal;
+  workspace?: Workspace | null;
 }) {
+  // Free balance for the risk rules; they run without it, just with fewer checks.
+  const [balance, setBalance] = useState<bigint>();
+  useEffect(() => {
+    if (proposal.status !== 'proposed') return;
+    let live = true;
+    let api: Awaited<ReturnType<typeof connect>> | undefined;
+    connect(account.network)
+      .then(async (a) => {
+        api = a;
+        const at = await a.at(await a.rpc.chain.getFinalizedHead());
+        const info = (await at.query.system.account(
+          accountAddress(account),
+        )) as AccountInfo;
+        if (live) setBalance(info.data.free.toBigInt());
+      })
+      .catch(() => {})
+      .finally(() => void api?.disconnect());
+    return () => {
+      live = false;
+    };
+  }, [account, proposal.status]);
+  const risks =
+    proposal.status === 'proposed'
+      ? riskSignals({
+          proposal,
+          account,
+          proposals: workspace?.proposals ?? [],
+          contacts: workspace?.contacts ?? [],
+          accounts: workspace?.accounts ?? [account],
+          balance,
+        })
+      : [];
   const [state, setState] = useState<{
     block: number;
     approvals: string[];
@@ -151,6 +189,23 @@ export function TransactionReview({
                   label="delegate"
                 />
               </>
+            ) : op.kind === 'rejectAnnouncement' ? (
+              <>
+                Veto the call announced by delegate{' '}
+                <Copyable
+                  value={op.delegate}
+                  network={net}
+                  kind="account"
+                  label="delegate"
+                />{' '}
+                (call hash <Copyable value={op.callHash} label="call hash" />
+                ), so it can never execute.
+              </>
+            ) : op.kind === 'removeProxies' ? (
+              <>
+                Emergency: revoke every proxy of this account at once and
+                release their deposits. Delegates lose all access immediately.
+              </>
             ) : (
               <>
                 Custom on-chain action. Expand technical details and verify the
@@ -160,6 +215,24 @@ export function TransactionReview({
           </li>
         ))}
       </ol>
+      {risks.length > 0 && (
+        <section className="risk-review" aria-label="Before you approve">
+          <h4>Before you approve</h4>
+          {risks.map((r) => (
+            <div key={r.title + r.detail} className={`risk ${r.level}`}>
+              {r.level === 'warn' ? (
+                <AlertTriangle size={16} />
+              ) : (
+                <Info size={16} />
+              )}
+              <span>
+                <strong>{r.title}</strong>
+                <small>{r.detail}</small>
+              </span>
+            </div>
+          ))}
+        </section>
+      )}
       {(proposal.attempt || finalizedBlock) && (
         <dl className="onchain-record">
           {proposal.attempt && (

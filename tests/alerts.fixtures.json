@@ -1,0 +1,170 @@
+{
+  "_note": "Recorded read-only from Bittensor mainnet (runtime 488) with lib/alerts.ts normalize(); MultisigApproval has not occurred recently and is absent.",
+  "events": [
+    {
+      "block": 9442095,
+      "hash": "0xdc1d0126ce58cbf7092783bf65c6e2877cd360218b26b97a844a0b95b50803e1",
+      "event": {
+        "index": 170,
+        "section": "proxy",
+        "method": "Announced",
+        "data": {
+          "real": "5EJAqczgzCMvWcmXhKMZH4vMS5gPy8BjeuHjz5o5yN6RYzX2",
+          "proxy": "5FsgWXY6rcjWPb6pMuAx6PbrsnApgURTBaJSzCtpqWpMXjNF",
+          "call_hash": "0xad88ad51cadd6e66bdfe74b56ea5842300b97ca459677ba152f85e85f0d9f3ce"
+        },
+        "extrinsic": 6
+      }
+    },
+    {
+      "block": 9442436,
+      "hash": "0x5af0535f4ba029957ccfc06ef3da079f82e6a156346cec54da4b4eb669aeb5c9",
+      "event": {
+        "index": 203,
+        "section": "proxy",
+        "method": "ProxyAdded",
+        "data": {
+          "delegator": "5Fs3Hjt8HGuyFYssAE2NDQ4pj9a13Gn1NAPeE4qLPoTxcPzM",
+          "delegatee": "5CaPSepCkhn3WBXvokWFCpEwnqxpBqxRx737aqxpmMKw6Uj3",
+          "proxy_type": "Staking",
+          "delay": "0"
+        },
+        "extrinsic": 20
+      }
+    },
+    {
+      "block": 9440750,
+      "hash": "0x35a6a8611bdbca85f8f681e0fcb4a00a5ea6006340a8c0eb9de4343ae846b679",
+      "event": {
+        "index": 162,
+        "section": "proxy",
+        "method": "ProxyRemoved",
+        "data": {
+          "delegator": "5DDKcJvFeYmaKDfwQ7vGuTSDT1nmYWHnwT7YWn1Duxrz1asH",
+          "delegatee": "5HdbS6JuLrQ7uemx7QXN39mn5VBita8nV5txiiYoFVpu5nfg",
+          "proxy_type": "Staking",
+          "delay": "0"
+        },
+        "extrinsic": 6
+      }
+    },
+    {
+      "block": 9442944,
+      "hash": "0xf48ecbd2fcab09061d6428aac5ef49f2a1f790d774846df329469504f227a0aa",
+      "event": {
+        "index": 184,
+        "section": "proxy",
+        "method": "ProxyExecuted",
+        "data": {
+          "result": {
+            "ok": null
+          }
+        },
+        "extrinsic": 19
+      },
+      "reals": ["5E1iKiPFHP4vQfsd7rL2b3fby5jBffV9V4JsuuyXjH5YVDFX"]
+    },
+    {
+      "block": 9442926,
+      "hash": "0xc6336c51065a046022bf85a54d1e4253739f5c9aee70cb018a831c5602cbfd30",
+      "event": {
+        "index": 156,
+        "section": "proxy",
+        "method": "ProxyExecuted",
+        "data": {
+          "result": {
+            "ok": null
+          }
+        },
+        "extrinsic": 6
+      },
+      "reals": []
+    },
+    {
+      "block": 9440109,
+      "hash": "0x7f17dc38e1d866a58c7a04657d382af0c59c22d336f41122b57c36e21d20e8e8",
+      "event": {
+        "index": 180,
+        "section": "multisig",
+        "method": "NewMultisig",
+        "data": {
+          "approving": "5HEZQ7GwMZSBsXJr6GQWsifwTawm81LxDSB7PZBtvHYfgLYt",
+          "multisig": "5GGrRdUatgDLiJxnytdWfYCwsAb1Cyo4U5Dw1HmLiAcbWj88",
+          "call_hash": "0xf711418f8636ec29199fddc281d71a91b6993818134b50de45e5b6ab3c92b2e0"
+        },
+        "extrinsic": 9
+      }
+    },
+    {
+      "block": 9442681,
+      "hash": "0xa6a602f42bd7eafb2fd4035bc6206149ba72f0c7f69d5a40440604a03be8d532",
+      "event": {
+        "index": 187,
+        "section": "multisig",
+        "method": "MultisigExecuted",
+        "data": {
+          "approving": "5DcSqBNqCmfdJZRGFSwwcRb2dZdJHZuKK8Tb1Gx8gbmF5E8s",
+          "timepoint": {
+            "height": 9442429,
+            "index": 7
+          },
+          "multisig": "5CzMP6tiNjKx3YiTbuPebLHZCtuomzTPzEGvG711iemY6u2f",
+          "call_hash": "0x80814f1a10bb2b756945f3433d91d21542f0972c859c6e8d145dd1afd001eb75",
+          "result": {
+            "ok": null
+          }
+        },
+        "extrinsic": 13
+      }
+    },
+    {
+      "block": 9438044,
+      "hash": "0x69d83332bf4dfb4c9c21dd32b76c43806f5baa0909aadd05314e68546fe2cdf3",
+      "event": {
+        "index": 205,
+        "section": "multisig",
+        "method": "MultisigCancelled",
+        "data": {
+          "cancelling": "5CcU6DRpocLUWYJHuNLjB4gGyHJrkWuruQD5XFbRYffCfSAP",
+          "timepoint": {
+            "height": 9438040,
+            "index": 25
+          },
+          "multisig": "5GbAKBXxdYKVjpmLzAG5JaqpgCnEoJgN9WdPLztdKDHPNcsY",
+          "call_hash": "0x7313e9334d96cd2ba2174ddb5a6973906091bb579bb1c31812ac0fd5ba843f90"
+        },
+        "extrinsic": 26
+      }
+    },
+    {
+      "block": 9442944,
+      "hash": "0xf48ecbd2fcab09061d6428aac5ef49f2a1f790d774846df329469504f227a0aa",
+      "event": {
+        "index": 177,
+        "section": "balances",
+        "method": "Transfer",
+        "data": {
+          "from": "5EYCAe5jLQhn6ofDSvqF6iY53erXNkwhyE1aCEgvi1NNs91F",
+          "to": "5E1iKiPFHP4vQfsd7rL2b3fby5jBffV9V4JsuuyXjH5YVDFX",
+          "amount": "25000000000"
+        },
+        "extrinsic": 19
+      }
+    },
+    {
+      "block": 9442944,
+      "hash": "0xf48ecbd2fcab09061d6428aac5ef49f2a1f790d774846df329469504f227a0aa",
+      "event": {
+        "index": 178,
+        "section": "balances",
+        "method": "Transfer",
+        "data": {
+          "from": "5EYCAe5jLQhn6ofDSvqF6iY53erXNkwhyE1aCEgvi1NNs91F",
+          "to": "5Hajnr2huwPfurD4nhJw2Baug4BfK3Z6NWr83SJH7nvMSz34",
+          "amount": "0"
+        },
+        "extrinsic": 19
+      }
+    }
+  ]
+}

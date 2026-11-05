@@ -293,6 +293,9 @@ export const operationSchema = z.discriminatedUnion('kind', [
         'SubnetOwner',
         'Owner',
         'SubnetLeaseBeneficiary',
+        // Can veto announcements and revoke delegates, never move funds.
+        'NonFungible',
+        'NonCritical',
       ]),
       delay: blockSchema,
     })
@@ -305,6 +308,16 @@ export const operationSchema = z.discriminatedUnion('kind', [
       delay: blockSchema,
     })
     .strict(),
+  // Veto a call a time-delayed proxy announced for this account.
+  z
+    .object({
+      kind: z.literal('rejectAnnouncement'),
+      delegate: addressSchema,
+      callHash: hashSchema,
+    })
+    .strict(),
+  // Emergency containment: revoke every proxy of this account at once.
+  z.object({ kind: z.literal('removeProxies') }).strict(),
   z
     .object({
       kind: z.literal('custom'),

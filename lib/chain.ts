@@ -21,10 +21,16 @@ import {
 } from './domain';
 import { accountId } from './wallets';
 export type Chain = ApiPromise;
+type Endpoints = Record<Account['network'], { ws: string; http: string }>;
+let rpc: Endpoints = { finney: NETWORKS.finney, test: NETWORKS.test };
+/** Operator endpoints, validated by lib/rpc.ts; connect() still pins genesis. */
+export function setRpc(endpoints: Endpoints) {
+  rpc = endpoints;
+}
 export async function connect(network: Account['network'], http = false) {
   const provider = http
-    ? new HttpProvider(NETWORKS[network].http)
-    : new WsProvider(NETWORKS[network].ws, 1000);
+    ? new HttpProvider(rpc[network].http)
+    : new WsProvider(rpc[network].ws, 1000);
   const api = new ApiPromise({
     provider,
     noInitWarn: true,
@@ -110,6 +116,10 @@ export function callFor(
       return api.tx.proxy.addProxy(op.delegate, op.proxyType, op.delay);
     case 'removeProxy':
       return api.tx.proxy.removeProxy(op.delegate, op.proxyType, op.delay);
+    case 'rejectAnnouncement':
+      return api.tx.proxy.rejectAnnouncement(op.delegate, op.callHash);
+    case 'removeProxies':
+      return api.tx.proxy.removeProxies();
     case 'custom':
       return api.tx(api.registry.createType('Call', op.callHex));
   }

@@ -21,6 +21,8 @@ Docs index: https://docs.caution.co/llms.txt. Field reference: https://docs.caut
     ```
   - **RDS certificates are not publicly trusted.** The image trusts only the StageX Mozilla CA bundle, so `sslmode=verify-full` against RDS fails until you ship the RDS CA. Commit the bundle from https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem as `deploy/rds-ca.pem` after checking it. Add `!deploy/rds-ca.pem` to `.dockerignore`. In the Containerfile `RUN` block, add `cp deploy/rds-ca.pem $R/etc/ssl/rds-ca.pem`. In `unit.env`, add `NODE_EXTRA_CA_CERTS = "/etc/ssl/rds-ca.pem"`. A Postgres provider whose certificate chains to a public CA needs none of this.
   - Put the subnet group CIDR(s) in the `tcp/5432` egress rule, one block per subnet. A Multi-AZ failover moves the instance between them.
+- **Own RPC (optional)**: by default browsers and the enclave query the public opentensor RPC, which then sees which wallets and treasuries users look at. Run a subtensor node and set `RPC_FINNEY` / `RPC_TEST` in `unit.env` (see the commented example). Browsers connect to that `wss://` URL directly, so it must be publicly reachable with a publicly trusted certificate. The enclave can reach the node privately in the VPC through `RPC_FINNEY_HTTP` / `RPC_TEST_HTTP` (ship its CA like the RDS one if it isn't public). Add an egress rule for the node's CIDR and port; once every network uses it, the `0.0.0.0/0` tcp/443 rule remains only for ACME and alert webhooks.
+- **Alerts**: the enclave serves the build, so the alert watcher runs by default. It holds one WebSocket per network to the configured RPC and POSTs to owners' `https://` webhooks over the existing tcp/443 egress rule; webhook hosts resolve through the DNS relay. In a blue-green switch both deployments watch until the old one stops; deliveries are deduplicated in Postgres, so nothing is sent twice. Set `WATCHER = "0"` in `unit.env` on any extra instance.
 - **DNS**: use a subdomain, such as `safe.example.com`, that you control. It must not sit behind a CDN or TLS-terminating proxy (https://docs.caution.co/guides/set-up-a-custom-domain/).
 - **Public source**: every commit you deploy must also be pushed to https://github.com/cisterciansis/tensor-safe (`app_sources`). Otherwise third parties cannot reproduce it.
 
@@ -101,11 +103,13 @@ The CLI sends a fresh nonce and reads the deployed commit from the response mani
 Quick look in a browser: https://dashboard.caution.co/verify shows authenticated PCRs. It does not reproduce source or pin expected values, so compare them against PCRs you got from a trusted channel. Publish the expected PCRs (`trusted_hashes.json`) with each release, for example in a signed tag. Attested TLS needs **periodic** re-verification, which Caution Canary can automate with `--e2e-mode tls`.
 
 **What verification proves**
+
 - At the moment of the check, the enclave runs exactly the image reproduced from that public commit, this Containerfile and the pinned Caution platform.
 - The browser bundle (`dist/client`) is inside the measured image, so the JavaScript served from the enclave is the reviewed build.
 - With a completed TLS binding, the private key of the certificate on `<subdomain>` is held by that enclave, so the host cannot read the traffic.
 
 **What it does not prove** (https://docs.caution.co/guides/verify-an-app/, https://docs.caution.co/reference/deployment-configuration/)
+
 - That the code is safe or correct. Verification only links the running enclave to source you can review.
 - Anything after the check. The certificate or deployment can change, so re-verify regularly.
 - That a given browser received enclave-served assets. Ordinary browsers check only WebPKI, not Nitro evidence, and nothing pins the JavaScript in the client.
@@ -134,7 +138,7 @@ To upgrade the base images, bump all three StageX digests to the same release (`
 - [ ] No `debug` block. `caution verify` passes with `TLS certificate binding verified` against the public repo.
 - [ ] Two independent rebuilds (one on x86_64 Linux) give identical layer diffIDs, and expected PCRs are published out of band.
 - [ ] Postgres is private, TLS `verify-full` (RDS CA shipped), least-privilege role, backups and PITR tested by an actual restore.
-- [ ] Egress has no `0.0.0.0/0` except tcp/443, and 5432 is limited to the DB subnets.
+- [ ] Egress has no `0.0.0.0/0` except tcp/443 (ACME and alert webhooks need it once the RPC is a node in the VPC), and 5432 is limited to the DB subnets.
 - [ ] Quorum threshold is at least 2, holder keys are on hardware, and `DATA_KEY` is escrowed offline. A restart drill passes: shards are released and the app serves again.
 - [ ] Client-IP and rate-limit check (section 3.6) done and the result recorded.
 - [ ] Rollback drill done on a candidate, and every migration so far is additive.

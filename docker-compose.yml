@@ -15,6 +15,9 @@ services:
       # Caddy sets X-Forwarded-For; the app is reachable only through it.
       TRUST_PROXY: '1'
       DATA_KEY: ${DATA_KEY:-}
+      # Own subtensor node instead of the public RPC (see .env.example):
+      # RPC_FINNEY: ${RPC_FINNEY}
+      # RPC_TEST: ${RPC_TEST}
     volumes:
       - data:/data
     expose:
