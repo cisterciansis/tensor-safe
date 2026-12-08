@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Keyring } from '@polkadot/keyring';
@@ -22,12 +22,15 @@ const sign = (message: string, pair = alice) =>
 const port = 18000 + Math.floor(Math.random() * 1000);
 const origin = process.env.TEST_ORIGIN ?? `http://localhost:${port}`;
 const dir = mkdtempSync(join(tmpdir(), 'tensor-safe-'));
+const policyFile = join(dir, 'authority.json');
+writeFileSync(policyFile, '{}');
 const server = process.env.TEST_ORIGIN
   ? undefined
-  : spawn('npx', ['tsx', 'server/main.ts'], {
+  : spawn('npx', ['tsx', 'tests/server-fixture.ts'], {
       env: {
         ...process.env,
         PORT: String(port),
+        TEST_AUTHORITY_FILE: policyFile,
         PUBLIC_ORIGIN: origin,
         DATABASE_PATH: join(dir, 'test.db'),
         RPC_TEST: 'wss://node.example:9944',
@@ -439,13 +442,18 @@ try {
     enabled: true,
     count: 1,
     webhooks: [secret],
+    delivery: { counts: {}, recent: [] },
   });
   const seen = await fetch(origin + alerts, {
     headers: { Cookie: bobSession },
   });
   assert.equal(seen.status, 200);
   const seenText = await seen.text();
-  assert.deepEqual(JSON.parse(seenText), { enabled: true, count: 1 });
+  assert.deepEqual(JSON.parse(seenText), {
+    enabled: true,
+    count: 1,
+    delivery: { counts: {}, recent: [] },
+  });
   assert.doesNotMatch(seenText, /secret-token/);
   const eve = (await signIn(keyring.addFromUri('//Eve'))).cookie;
   assert.equal(
@@ -453,6 +461,15 @@ try {
     404,
   );
   assert.equal((await call(`${alerts}/test`, {}, bobSession)).status, 403);
+  assert.equal((await call(`${alerts}/retry`, {}, bobSession)).status, 403);
+  assert.equal((await call(`${alerts}/retry`, {}, eve)).status, 404);
+  assert.equal(
+    (await call(`${alerts}/retry`, { unexpected: true }, session)).status,
+    400,
+  );
+  const retried = await call(`${alerts}/retry`, {}, session);
+  assert.equal(retried.status, 200);
+  assert.deepEqual(retried.json, { retried: 0 });
   if (server) {
     const store = new DatabaseSync(join(dir, 'test.db'), { readOnly: true });
     const row = store
@@ -463,6 +480,28 @@ try {
     assert.doesNotMatch(row.webhooks, /secret-token|93\.184/);
   }
 
+  if (server) {
+    const setPolicy = (value: string) =>
+      writeFileSync(
+        policyFile,
+        JSON.stringify({ ['finney:' + alice.address]: value }),
+      );
+    setPolicy('unavailable');
+    assert.equal(
+      (await call('/api/workspaces', undefined, session)).status,
+      503,
+    );
+    setPolicy('classical');
+    assert.equal((await call('/api/session', undefined, session)).status, 200);
+    setPolicy('changed-authority');
+    assert.equal((await signIn()).status, 401);
+    assert.equal(
+      (await call('/api/workspaces', undefined, session)).status,
+      401,
+    );
+    setPolicy('classical');
+    assert.equal((await call('/api/session', undefined, session)).status, 401);
+  }
   // Signing out ends the session.
   const out = await fetch(origin + '/api/session', {
     method: 'DELETE',

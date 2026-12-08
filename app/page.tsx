@@ -1,4 +1,10 @@
 'use client';
+import {
+  chainAttestations,
+  verifyWorkspaceReceipts,
+} from '@/lib/change-receipts';
+import { connect as connectChain } from '@/lib/chain';
+import { WalletReadiness } from './wallet-readiness';
 import { ValidatorChildren } from './validator-children';
 import { AccountControls } from './account-controls';
 import { Tau } from '@/components/tau';
@@ -147,7 +153,9 @@ export default function Home() {
     [tab, setTab] = useState(''),
     [workspaces, setWorkspaces] = useState<{ id: string; name: string }[]>([]),
     [workspace, setWorkspace] = useState<Workspace | null>(null),
-    [user, setUser] = useState<{ id: string; name: string } | null>(null),
+    [user, setUser] = useState<NonNullable<
+      ReturnType<typeof responseSchema.parse>['user']
+    > | null>(null),
     [signedOut, setSignedOut] = useState(false),
     [error, setError] = useState(''),
     [loading, setLoading] = useState(true),
@@ -258,7 +266,34 @@ export default function Home() {
     observed = Object.keys(balances).length;
   const editable = workspace?.role !== 'viewer';
   // Re-check stored records against their wallet signatures in this browser.
+  const [verifiedRemarks, setVerifiedRemarks] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  useEffect(() => {
+    let active = true;
+    const connections = new Map<string, ReturnType<typeof connectChain>>();
+    const records = workspace ? chainAttestations(workspace) : [];
+    verifyWorkspaceReceipts(records, (network) => {
+      const connection = connections.get(network) ?? connectChain(network);
+      connections.set(network, connection);
+      return connection;
+    })
+      .then((ids) => {
+        if (active) setVerifiedRemarks(ids);
+      })
+      .catch(() => {
+        if (active) setVerifiedRemarks(new Set());
+      })
+      .finally(() => {
+        for (const connection of connections.values())
+          void connection.then((api) => api.disconnect()).catch(() => {});
+      });
+    return () => {
+      active = false;
+    };
+  }, [workspace]);
   const verifier = workspace && {
+    verifiedRemarks,
     id: workspace.id,
     accounts,
     origin: location.origin,
@@ -720,9 +755,9 @@ export default function Home() {
                     </div>
                     {!signedAccount(account) && (
                       <div className="notice warning">
-                        This account has no valid wallet signature, so its
-                        signers may have been changed. Don’t fund it until a
-                        co-signer re-adds it and signs.
+                        Wallet approval for these signer settings could not be
+                        verified. Check the source wallet or finalized receipt
+                        before funding this account.
                       </div>
                     )}
                     <div className="action-bar">
@@ -1132,22 +1167,30 @@ export default function Home() {
                                 <span
                                   className={`status ${d.status === 'paid' ? 'success' : ''}`}
                                 >
-                                  {d.status === 'paid' ? 'Paid' : 'Reserved'}
+                                  {d.status === 'closed'
+                                    ? 'Closed · zero revenue'
+                                    : d.status === 'paid'
+                                      ? 'Paid'
+                                      : 'Reserved'}
                                 </span>
                               </TableCell>
                               <TableCell>
-                                <button
-                                  className="text-button"
-                                  onClick={() =>
-                                    setSigning(
-                                      proposals.find(
-                                        (p) => p.id === d.proposalId,
-                                      )!,
-                                    )
-                                  }
-                                >
-                                  Review <ChevronRight size={15} />
-                                </button>
+                                {d.status === 'closed' ? (
+                                  <span className="muted">No transaction</span>
+                                ) : (
+                                  <button
+                                    className="text-button"
+                                    onClick={() =>
+                                      setSigning(
+                                        proposals.find(
+                                          (p) => p.id === d.proposalId,
+                                        )!,
+                                      )
+                                    }
+                                  >
+                                    Review <ChevronRight size={15} />
+                                  </button>
+                                )}
                               </TableCell>
                             </TableRow>
                           ))}
@@ -1322,6 +1365,7 @@ export default function Home() {
                   </Group>
                 </TabsContent>
                 <TabsContent value="security">
+                  <WalletReadiness address={user?.id} />
                   <div className="notice">
                     <ShieldCheck size={19} />
                     <span>
@@ -1468,6 +1512,8 @@ export default function Home() {
           onClose={() => setForm(null)}
           onSave={save}
           signer={user?.id}
+          verifiedRemarks={verifiedRemarks}
+          chainCredential={user?.credential === 'chain'}
         />
       )}
       {signing && accounts.find((a) => a.id === signing.accountId) && (
@@ -1557,16 +1603,16 @@ function Provenance({
   return ok ? (
     <span
       className="status success provenance"
-      title={`Wallet-signed by ${signer}. Every browser re-checks this signature.`}
+      title={`Wallet-signed by ${signer}. Verified against the signed message or finalized transaction.`}
     >
       Signed by {signer === you ? 'you' : short(signer!)}
     </span>
   ) : (
     <span
       className="status danger provenance"
-      title="No valid wallet signature: this record may have been changed."
+      title="Wallet approval is missing, could not be verified, or the record has changed."
     >
-      Not wallet-signed
+      Approval unverified
     </span>
   );
 }

@@ -101,11 +101,39 @@ export function LiveAlerts({ workspace }: { workspace: Workspace | null }) {
   ) : null;
 }
 
+const deliverySchema = z
+  .object({
+    counts: z.record(z.string().max(20), z.number().int().nonnegative()),
+    recent: z
+      .array(
+        z
+          .object({
+            id: z.string().length(64),
+            status: z.enum([
+              'pending',
+              'sending',
+              'delivered',
+              'failed',
+              'cancelled',
+            ]),
+            attempts: z.number().int().nonnegative(),
+            last_error: z.string().max(200).nullable(),
+            created_at: z.number().int().nonnegative(),
+            available_at: z.number().int().nonnegative(),
+            delivered_at: z.number().int().nonnegative().nullable(),
+          })
+          .strict(),
+      )
+      .max(10),
+  })
+  .strict();
 const responseSchema = z.object({
   error: z.string().optional(),
   details: z.array(z.string()).optional(),
   enabled: z.boolean().optional(),
   count: z.number().optional(),
+  retried: z.number().int().nonnegative().optional(),
+  delivery: deliverySchema.optional(),
   webhooks: z.array(z.string()).optional(),
   results: z
     .array(z.object({ ok: z.boolean(), error: z.string().optional() }))
@@ -137,6 +165,7 @@ export function AlertSettings({ workspace }: { workspace: Workspace | null }) {
   const owner = workspace?.role === 'owner';
   const path = `/api/workspaces/${id}/alerts`;
   const [saved, setSaved] = useState({ enabled: false, count: 0 });
+  const [delivery, setDelivery] = useState<z.infer<typeof deliverySchema>>();
   const [enabled, setEnabled] = useState(false);
   const [urls, setUrls] = useState('');
   const [status, setStatus] = useState('');
@@ -151,6 +180,7 @@ export function AlertSettings({ workspace }: { workspace: Workspace | null }) {
       .then((r) => {
         if (!alive) return;
         setSaved({ enabled: !!r.enabled, count: r.count ?? 0 });
+        setDelivery(r.delivery);
         setEnabled(!!r.enabled);
         setUrls((r.webhooks ?? []).join('\n'));
       })
@@ -250,6 +280,61 @@ export function AlertSettings({ workspace }: { workspace: Workspace | null }) {
             . The workspace owner manages them.
           </p>
         )}
+        <div className="form-stack">
+          <strong>Webhook delivery</strong>
+          {delivery && (
+            <p className="muted">
+              {delivery.counts.pending ?? 0} queued ·{' '}
+              {delivery.counts.sending ?? 0} sending ·{' '}
+              {delivery.counts.failed ?? 0} failed ·{' '}
+              {delivery.counts.delivered ?? 0} delivered
+            </p>
+          )}
+          <div className="action-bar">
+            <button
+              className="button outline"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  setDelivery((await call(path)).delivery);
+                  return 'Delivery status refreshed.';
+                })
+              }
+            >
+              Refresh delivery status
+            </button>
+            {owner && (
+              <button
+                className="button outline"
+                disabled={busy || !delivery?.counts.failed}
+                onClick={() =>
+                  run(async () => {
+                    const result = await call(`${path}/retry`, 'POST', {});
+                    setDelivery((await call(path)).delivery);
+                    return `${result.retried ?? 0} failed deliveries queued again.`;
+                  })
+                }
+              >
+                Retry failed deliveries
+              </button>
+            )}
+          </div>
+          {delivery?.recent.map((row) => (
+            <p className="muted" key={row.id}>
+              {new Date(row.created_at).toLocaleString()} · {row.status} ·{' '}
+              {row.attempts} attempts
+              {row.last_error ? ` · ${row.last_error}` : ''}
+              {row.status === 'pending'
+                ? ` · next try ${new Date(row.available_at).toLocaleString()}`
+                : ''}
+            </p>
+          ))}
+          <p className="muted">
+            Retries survive restarts. Delivery is at least once: a webhook may
+            receive a duplicate after a connection loss. Relays can deduplicate
+            using deliveryId. Failed deliveries stop after 12 attempts.
+          </p>
+        </div>
         {permission === 'default' && (
           <button
             className="list-button"

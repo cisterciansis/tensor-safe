@@ -13,6 +13,7 @@ import {
   HttpError,
   ORIGIN,
   body,
+  currentAuthority,
   db,
   failure,
   identity,
@@ -98,6 +99,13 @@ export async function signIn(request: Request) {
       row.expires < Date.now() ||
       !verifyWalletSignature(row.message, signature, row.address)
     )
+      throw new HttpError(401, 'Signature was not accepted. Try again.');
+    if ((await currentAuthority(row.address)) !== 'classical')
+      throw new HttpError(
+        401,
+        'Use a finalized wallet proof to sign in with this account.',
+      );
+    if (Number(row.expires) <= Date.now())
       throw new HttpError(401, 'Signature was not accepted. Try again.');
     const token = randomBytes(32).toString('base64url');
     await db()

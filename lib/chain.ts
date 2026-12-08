@@ -1,7 +1,9 @@
+import { cliCall, cliJson } from './external-signing';
 import { controls } from './controls';
 import type { Enum } from '@polkadot/types-codec';
 import type {
   AccountInfo,
+  Call,
   Multisig,
   EventRecord,
   Event,
@@ -302,6 +304,22 @@ export async function multisigCall(
   signer: string,
   cancel = false,
 ) {
+  return prepareMultisig(api, account, p, signer, cancel, true);
+}
+async function prepareMultisig(
+  api: Chain,
+  account: Account,
+  p: Proposal,
+  signer: string,
+  cancel: boolean,
+  browser: boolean,
+) {
+  if (p.attempt)
+    throw Error(
+      'Reconcile the existing signing attempt before preparing another action',
+    );
+  if (p.status !== 'proposed')
+    throw Error('This proposal is no longer pending');
   if (!cancel) await assertProposal(api, p);
   else if (
     api.genesisHash.toHex() !== p.genesisHash ||
@@ -312,9 +330,10 @@ export async function multisigCall(
     (s) => accountKey(s.address) === accountKey(signer),
   );
   if (!member) throw Error('Connected signer is not an owner of this multisig');
-  if (!browserSignable(member.scheme, member.rotating))
+  if (browser && !browserSignable(member.scheme, member.rotating))
     throw Error('This signer requires an external wallet');
-  await assertClassicalOrigin(api, signer);
+  if (browserSignable(member.scheme, member.rotating))
+    await assertClassicalOrigin(api, signer);
   if (!cancel) await assertControlAuthority(api, account, p.operations);
   const other = account.signers
     .map((s) => s.address)
@@ -328,7 +347,10 @@ export async function multisigCall(
   const pending = (stored as Option<Multisig>).isSome
     ? (stored as Option<Multisig>).unwrap()
     : null;
-  if (p.external && (!p.openingTimepoint || !sameOpening(p, pending?.when)))
+  if (
+    (p.external && !p.openingTimepoint) ||
+    (p.openingTimepoint && !sameOpening(p, pending?.when))
+  )
     throw Error(
       'Imported proposal instance is unverified or changed. Re-import the pending call before signing',
     );
@@ -387,65 +409,26 @@ export async function hashedRegistration(api: Chain, address: string) {
     ? 'unsupported'
     : 'unregistered';
 }
-/**
- * Exact hash-only approval for a member who signs outside the browser
- * (ML-DSA, Falcon or rotating keys via btcli). The final approval still
- * needs the full call, which any browser-capable member submits here.
- */
+/** Full-call external handoff: the final co-signer can execute without a browser wallet. */
 export async function externalApproval(
   api: Chain,
   account: Account,
   p: Proposal,
   signer: string,
+  cancel = false,
 ) {
-  await assertProposal(api, p);
-  await assertControlAuthority(api, account, p.operations);
-  const other = account.signers
-    .map((s) => s.address)
-    .filter((s) => accountKey(s) !== accountKey(signer))
-    .sort((a, b) => accountKey(a).localeCompare(accountKey(b)));
-  if (other.length === account.signers.length)
-    throw Error('Signer is not an owner of this multisig');
-  const stored = (await api.query.multisig.multisigs(
-    accountAddress(account),
-    p.callHash,
-  )) as Option<Multisig>;
-  const pending = stored.isSome ? stored.unwrap() : null;
-  if (p.external && (!p.openingTimepoint || !sameOpening(p, pending?.when)))
-    throw Error(
-      'Imported proposal instance is unverified or changed. Re-import the pending call before signing',
-    );
-  if (
-    pending?.approvals.some(
-      (a) => accountKey(a.toString()) === accountKey(signer),
-    )
-  )
-    throw Error('This signer has already approved');
-  const inner = api.tx(api.registry.createType('Call', p.callHex));
-  const weight = (await inner.paymentInfo(accountAddress(account))).weight;
-  const call =
-    account.mode === 'safe' ? 'approve_as_multi_safe' : 'approve_as_multi';
-  if (account.mode === 'safe') safeCalls(api);
-  const args = {
-    threshold: account.threshold,
-    other_signatories: other,
-    maybe_timepoint: pending
-      ? {
-          height: pending.when.height.toNumber(),
-          index: pending.when.index.toNumber(),
-        }
-      : null,
-    call_hash: p.callHash,
-    max_weight: {
-      ref_time: weight.refTime.toString(),
-      proof_size: weight.proofSize.toString(),
-    },
-  };
+  const tx = await prepareMultisig(api, account, p, signer, cancel, false);
+  const spec = cliCall(api, tx.method);
+  const hash = blake2AsHex(tx.method.toU8a());
+  const filename = `tensor-safe-${hash.slice(2, 18)}.json`;
   return {
-    call: `Multisig.${call}`,
-    args,
+    call: spec.call,
+    argsJson: cliJson(spec.args),
+    filename,
+    callHex: tx.method.toHex(),
+    callHash: hash,
     network: account.network,
-    command: `btcli call Multisig.${call} --args '${JSON.stringify(args)}' --network ${account.network} -w <your-wallet>  # signer ${signer}`,
+    command: `btcli call ${spec.call} --args-file ${filename} --expected-call-hash ${hash} --network ${account.network} --no-mev-shield -w YOUR_WALLET`,
   };
 }
 export async function readAccount(api: Chain, account: Account) {
@@ -477,7 +460,6 @@ export async function readAccount(api: Chain, account: Account) {
 }
 function sameOpening(p: Proposal, when?: Multisig['when']) {
   return (
-    !p.external ||
     !p.openingTimepoint ||
     (!!when &&
       when.height.toNumber() === p.openingTimepoint.height &&
@@ -539,6 +521,83 @@ export async function reconcile(
       evidence: `${p.genesisHash}:${blockHash}:${index}`,
     };
   }
+  function externalOutcome(event: Event, cancel: boolean) {
+    if (
+      !events.some(
+        (e) => e.section === 'system' && e.method === 'ExtrinsicSuccess',
+      )
+    )
+      throw Error('External reconciliation requires a successful extrinsic');
+    if (
+      blake2AsHex(hexToU8a(p.callHex)) !== p.callHash ||
+      (!p.external &&
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+          p.id,
+        ))
+    )
+      throw Error(
+        'External evidence requires a uniquely identified immutable proposal',
+      );
+    if (!p.external) {
+      const native = at.registry.createType('Call', p.callHex);
+      const calls =
+        native.section === 'utility' && native.method === 'batchAll'
+          ? (native.args[0] as Vec<Call>)
+          : null;
+      const reference = calls?.[calls.length - 1];
+      if (
+        !reference ||
+        reference.section !== 'system' ||
+        reference.method !== 'remarkWithEvent' ||
+        reference.args[0].toHex() !== stringToHex(`TensorSafe:${p.id}`)
+      )
+        throw Error('Native proposal call lacks its unique reference');
+    }
+    const extrinsic = block.block.extrinsics[index];
+    // Native PQ addresses can carry Raw proofs; the successful runtime event
+    // identifies the authenticated multisig origin.
+    const signer = event.data[0].toString();
+    if (
+      !extrinsic.isSigned ||
+      !account.signers.some((s) => accountKey(s.address) === accountKey(signer))
+    )
+      throw Error('External signer does not match the multisig event');
+    const outer = extrinsic.method;
+    const method = cancel
+      ? account.mode === 'safe'
+        ? 'cancelAsMultiSafe'
+        : 'cancelAsMulti'
+      : account.mode === 'safe'
+        ? 'asMultiSafe'
+        : 'asMulti';
+    if (outer.section !== 'multisig' || outer.method !== method)
+      throw Error(
+        'External evidence must contain the exact direct multisig call',
+      );
+    const opening = event.method === 'NewMultisig';
+    const when = opening ? null : event.data[1];
+    const other = account.signers
+      .map((s) => s.address)
+      .filter((s) => accountKey(s) !== accountKey(signer))
+      .sort((a, b) => accountKey(a).localeCompare(accountKey(b)));
+    const args = cancel
+      ? [account.threshold, other, when, p.callHash]
+      : [account.threshold, other, when, p.callHex, outer.args[4]];
+    const expected = at.registry.createType('Call', {
+      callIndex: outer.callIndex,
+      args,
+    });
+    if (expected.toHex() !== outer.toHex())
+      throw Error(
+        'External call bytes differ from the reviewed multisig action',
+      );
+    return opening
+      ? { height: header.number.toNumber(), index }
+      : {
+          height: (when as Multisig['when']).height.toNumber(),
+          index: (when as Multisig['when']).index.toNumber(),
+        };
+  }
   const cancelled = events.find(
     (e: Event) =>
       e.section === 'multisig' &&
@@ -548,11 +607,13 @@ export async function reconcile(
         accountKey(accountAddress(account)) &&
       e.data[3].toHex() === p.callHash,
   );
-  if (cancelled && p.attempt?.hash === extrinsicHash)
+  if (cancelled) {
+    if (!p.attempt) externalOutcome(cancelled, true);
     return {
       outcome: 'cancelled' as const,
       evidence: `${p.genesisHash}:${blockHash}:${index}`,
     };
+  }
   const execution = events.find(
     (e: Event) =>
       e.section === 'multisig' &&
@@ -563,22 +624,45 @@ export async function reconcile(
       e.data[3].toHex() === p.callHash,
   );
   if (!execution) {
-    const approval = events.find(
-      (e: Event) =>
-        e.section === 'multisig' &&
-        ['NewMultisig', 'MultisigApproval'].includes(e.method) &&
-        (!p.external ||
-          (e.method === 'MultisigApproval' &&
-            sameOpening(p, e.data[1] as Multisig['when']))) &&
-        e.data.some((d) => d.toString() === p.callHash),
-    );
-    if (approval && p.attempt?.hash === extrinsicHash)
+    const approval = events.find((e: Event) => {
+      if (e.section !== 'multisig') return false;
+      if (e.method === 'NewMultisig')
+        return (
+          !p.external &&
+          !p.openingTimepoint &&
+          accountKey(e.data[1].toString()) ===
+            accountKey(accountAddress(account)) &&
+          e.data[2].toHex() === p.callHash
+        );
+      return (
+        e.method === 'MultisigApproval' &&
+        sameOpening(p, e.data[1] as Multisig['when']) &&
+        accountKey(e.data[2].toString()) ===
+          accountKey(accountAddress(account)) &&
+        e.data[3].toHex() === p.callHash
+      );
+    });
+    if (approval) {
+      const openingTimepoint = !p.attempt
+        ? externalOutcome(approval, false)
+        : approval.method === 'NewMultisig'
+          ? { height: header.number.toNumber(), index }
+          : undefined;
       return {
         outcome: 'approved' as const,
         evidence: `${p.genesisHash}:${blockHash}:${index}`,
+        openingTimepoint,
       };
+    }
     throw Error('No multisig outcome matches this proposal');
   }
+  const outer = block.block.extrinsics[index].method;
+  if (
+    outer.section !== 'multisig' ||
+    outer.method !== (account.mode === 'safe' ? 'asMultiSafe' : 'asMulti') ||
+    outer.args[3].toHex() !== p.callHex
+  )
+    throw Error('Finalized call preimage differs from the proposal');
   if (!(execution.data[4] as Result<Null, DispatchError>).isOk)
     return {
       outcome: 'failed' as const,
@@ -595,13 +679,6 @@ export async function reconcile(
     )
   )
     throw Error('An inner operation failed');
-  const outer = block.block.extrinsics[index].method;
-  if (
-    outer.section !== 'multisig' ||
-    outer.method !== (account.mode === 'safe' ? 'asMultiSafe' : 'asMulti') ||
-    outer.args[3].toHex() !== p.callHex
-  )
-    throw Error('Finalized call preimage differs from the proposal');
   return {
     outcome: 'executed' as const,
     evidence: `${p.genesisHash}:${blockHash}:${index}`,

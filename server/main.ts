@@ -7,9 +7,10 @@ import { setRpc } from '@/lib/chain';
 import { rpcFromEnv } from '@/lib/rpc';
 import { ORIGIN, SECURE, openStore } from '@/lib/server';
 import { challenge, current, signIn, signOut } from './session';
+import { chainChallenge, chainSignIn } from './chain-login';
 import { createWorkspace, listWorkspaces } from './workspaces';
 import { getWorkspace, updateWorkspace } from './workspace';
-import { getAlerts, putAlerts, testAlerts } from './alerts';
+import { getAlerts, putAlerts, testAlerts, retryFailedAlerts } from './alerts';
 import { startWatcher } from './watch';
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -55,7 +56,7 @@ const TYPES: Record<string, string> = {
 const UUID =
   /^\/api\/workspaces\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const ALERTS =
-  /^\/api\/workspaces\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/alerts(\/test)?$/;
+  /^\/api\/workspaces\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/alerts(\/test|\/retry)?$/;
 
 // Fixed-window limit per client; enough to blunt sign-in abuse. Memory is
 // bounded by evicting the oldest windows, never by resetting everyone.
@@ -97,6 +98,10 @@ function route(request: Request): Promise<Response> | Response {
       : notAllowed();
   if (pathname === '/api/session/challenge' && method === 'POST')
     return challenge(request);
+  if (pathname === '/api/session/chain/challenge')
+    return method === 'POST' ? chainChallenge(request) : notAllowed();
+  if (pathname === '/api/session/chain')
+    return method === 'POST' ? chainSignIn(request) : notAllowed();
   if (pathname === '/api/session')
     return method === 'GET'
       ? current(request)
@@ -126,7 +131,9 @@ function route(request: Request): Promise<Response> | Response {
         : // Each test sends real requests out; a few per workspace a minute.
           limited(`${alerts[1]}:alert-test`, 5)
           ? Response.json({ error: 'Too many requests' }, { status: 429 })
-          : testAlerts(request, alerts[1])
+          : alerts[2] === '/retry'
+            ? retryFailedAlerts(request, alerts[1])
+            : testAlerts(request, alerts[1])
       : method === 'GET'
         ? getAlerts(request, alerts[1])
         : method === 'PUT'

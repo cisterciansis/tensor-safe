@@ -2,13 +2,14 @@
 // to the webhooks of workspaces that turned them on. Every block is processed
 // in order; the last one is stored per network, so a restart or reconnect
 // backfills the gap (up to BACKFILL blocks). Run it in one instance only
-// (WATCHER=0 elsewhere); deliveries are also deduped in the database.
-import { createHash } from 'node:crypto';
+// (WATCHER=0 elsewhere). Outbox workers use database leases and retry durably.
 import { blockAlerts, formatAlert, type Alert } from '@/lib/alerts';
 import { connect } from '@/lib/chain';
 import { accountAddress, accountKey, type Account } from '@/lib/domain';
 import { ORIGIN, db, unseal } from '@/lib/server';
-import { deliver, reason, webhooks } from './alerts';
+import { webhooks } from './alerts';
+import { dispatchAlert, enqueueAlert } from './outbox';
+import type { Database } from './db';
 
 type Network = Account['network'];
 type Watch = { workspace: string; name: string; urls: string[] };
@@ -59,12 +60,18 @@ async function watched(network: Network) {
       .prepare('DELETE FROM alert_deliveries WHERE created_at<?')
       .bind(Date.now() - 7 * 86_400_000)
       .run();
+    await db()
+      .prepare(
+        "DELETE FROM alert_outbox WHERE status IN ('delivered','cancelled') AND created_at<?",
+      )
+      .bind(Date.now() - 7 * 86_400_000)
+      .run();
     cache = { at: Date.now(), networks };
   }
   return cache.networks[network];
 }
 
-/** Claims each (event, webhook) once, then delivers in the background. */
+/** Durably enqueues each event before the watcher advances its cursor. */
 async function notify(
   network: Network,
   block: number,
@@ -99,34 +106,29 @@ async function notify(
       link: ORIGIN,
     },
   };
-  for (const url of watch.urls) {
-    const claimed = await db()
-      .prepare(
-        'INSERT INTO alert_deliveries(network,block_hash,event_index,webhook,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',
-      )
-      .bind(
-        network,
-        hash,
-        index,
-        createHash('sha256').update(url).digest('hex'),
-        Date.now(),
-      )
-      .run();
-    if (claimed.meta.changes !== 1) continue;
-    // At most once per claim: three attempts, then log without the URL.
-    void (async () => {
-      for (let attempt = 1; ; attempt++)
-        try {
-          return await deliver(url, payload);
-        } catch (e) {
-          if (attempt === 3)
-            return console.error(
-              `Alert delivery failed for workspace ${watch.workspace}: ${reason(e as Error)}`,
-            );
-          await sleep(2000 * attempt);
-        }
-    })();
-  }
+  for (const url of watch.urls)
+    await enqueueAlert(db(), {
+      workspace: watch.workspace,
+      network,
+      blockHash: hash,
+      eventIndex: index,
+      url,
+      payload,
+    });
+}
+
+// A reconnect can leave an older pump completing after the new one.
+export async function advanceWatchCursor(
+  database: Database,
+  network: Network,
+  height: number,
+) {
+  await database
+    .prepare(
+      'INSERT INTO watch_cursor(network,height) VALUES(?,?) ON CONFLICT(network) DO UPDATE SET height=excluded.height WHERE watch_cursor.height<excluded.height',
+    )
+    .bind(network, height)
+    .run();
 }
 
 async function follow(network: Network) {
@@ -178,12 +180,7 @@ async function follow(network: Network) {
             for (const a of alerts)
               for (const w of map.get(accountKey(a.account)) ?? [])
                 await notify(network, height, hash, a, w);
-            await db()
-              .prepare(
-                'INSERT INTO watch_cursor(network,height) VALUES(?,?) ON CONFLICT(network) DO UPDATE SET height=excluded.height',
-              )
-              .bind(network, height)
-              .run();
+            await advanceWatchCursor(db(), network, height);
             last = height;
           }
         } catch (e) {
@@ -209,6 +206,17 @@ async function follow(network: Network) {
 
 /** One finalized-head subscription per network, reconnecting with backoff. */
 export function startWatcher() {
+  // Independent of RPC health: persisted deliveries continue during chain outages.
+  void (async () => {
+    for (;;) {
+      try {
+        if (await dispatchAlert(db())) continue;
+      } catch {
+        console.error('Alert outbox worker failed; retrying');
+      }
+      await sleep(2_000);
+    }
+  })();
   for (const network of ['finney', 'test'] as const)
     void (async () => {
       let delay = 5_000;

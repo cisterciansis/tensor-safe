@@ -121,7 +121,14 @@ assert.equal(
 assert.equal(
   (
     await reconcile(
-      chain([event('multisig', 'MultisigApproval', [scalar('hash')])]),
+      chain([
+        event('multisig', 'MultisigApproval', [
+          scalar(a),
+          timepoint(90, 2),
+          scalar(accountAddress(account)),
+          scalar('hash'),
+        ]),
+      ]),
       account,
       reserved,
       'block',

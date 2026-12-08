@@ -3,7 +3,8 @@ import { TransactionReview } from './transaction-review';
 import { Tau } from '@/components/tau';
 import { Choice } from '@/lib/choices';
 import { useState, useRef, useEffect } from 'react';
-import { QrDisplayPayload, QrScanSignature } from '@polkadot/react-qr';
+import { QrScanSignature } from '@polkadot/react-qr';
+import { QrDisplay } from '@polkadot/react-qr/Display';
 import {
   connectWallet,
   shareHint,
@@ -40,14 +41,18 @@ import {
   metadataProof,
   proofHash,
   vaultPayload,
+  vaultFrame,
+  type VaultScheme,
   assertFresh,
   verifyOfflineSignature,
 } from '@/lib/offline';
 import { ShieldCheck, Usb, ScanLine, Download, Terminal } from 'lucide-react';
-export function download(name: string, value: unknown) {
+export function download(name: string, value: unknown, raw = false) {
   const a = document.createElement('a');
   const url = URL.createObjectURL(
-    new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }),
+    new Blob([raw ? String(value) : JSON.stringify(value, null, 2)], {
+      type: 'application/json',
+    }),
   );
   a.href = url;
   a.download = name;
@@ -73,7 +78,12 @@ export default function Signing({
         ? 'extension'
         : 'cli',
     ),
-    [cli, setCli] = useState<{ signer: string; command: string }>(),
+    [cli, setCli] = useState<
+      Awaited<ReturnType<typeof externalApproval>> & {
+        signer: string;
+        cancel: boolean;
+      }
+    >(),
     [message, setMessage] = useState(''),
     [busy, setBusy] = useState(false),
     [qr, setQr] = useState<Uint8Array>(),
@@ -93,6 +103,7 @@ export default function Signing({
       resolve: (v: { id: number; signature: `0x${string}` }) => void;
       reject: (e: Error) => void;
       bytes: Uint8Array;
+      scheme: VaultScheme;
       address: string;
     } | null>(null),
     alive = useRef(true);
@@ -186,16 +197,25 @@ export default function Signing({
                 throw Error('Wallet does not expose transaction signing');
               return external.signPayload(json);
             }
+            const member = account.signers.find(
+              (s) => accountKey(s.address) === accountKey(signer),
+            );
+            if (!member || !browserSignable(member.scheme, member.rotating))
+              throw Error(
+                'Vault supports standard sr25519 and ed25519 co-signers. Use the external CLI backend for other schemes.',
+              );
             const v = vaultPayload(chain, json, tree);
-            setQr(v.qr);
+            const scheme = (member.scheme ?? 'sr25519') as VaultScheme;
+            setQr(vaultFrame(signer, json.genesisHash, v.qr, scheme));
             setMessage(
-              'Scan with Polkadot Vault 7.5+ (sr25519), review every action, then scan its signature.',
+              `Scan with Polkadot Vault 7.5+ (${scheme}), review every action, then scan its signature.`,
             );
             return new Promise((resolve, reject) => {
               pending.current = {
                 resolve,
                 reject,
                 bytes: v.signing,
+                scheme,
                 address: signer,
               };
             });
@@ -254,18 +274,47 @@ export default function Signing({
   }
   async function prepareCli() {
     setBusy(true);
-    setMessage('Preparing the exact hash approval…');
+    setMessage('Preparing the exact external signing call…');
     try {
       const signer = addressSchema.parse(address);
-      const r = await externalApproval(await api(), account, proposal, signer);
-      setCli({ signer, command: r.command });
+      const r = await externalApproval(
+        await api(),
+        account,
+        proposal,
+        signer,
+        cancelAction,
+      );
+      setCli({ ...r, signer, cancel: cancelAction });
       setMessage(
-        'Run this with btcli on the signer’s machine, then refresh. The final approval must carry the full call: submit it here from a wallet, Ledger or Vault co-signer.',
+        'Download the arguments beside your terminal, replace YOUR_WALLET with your local wallet name, and run the command. The CLI checks the exact call hash. This full call can open, approve or execute the multisig; cancellation is available only to its opening depositor. After finality, use Reconcile with the block and transaction hashes.',
       );
     } catch (e) {
       setMessage((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+  async function importSignaturePhoto(file?: File) {
+    if (!file) return;
+    if (
+      !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) ||
+      file.size > 10 * 1024 * 1024
+    ) {
+      setMessage('Choose a PNG, JPEG or WebP signature photo under 10 MB.');
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    try {
+      const { BrowserQRCodeReader } = await import('@zxing/browser');
+      const result = await new BrowserQRCodeReader().decodeFromImageUrl(url);
+      const value = result.getText();
+      accept(value.startsWith('0x') ? value : `0x${value}`);
+    } catch {
+      setMessage(
+        'Could not read a signature QR from this image. Try a clear photo or paste the signed response.',
+      );
+    } finally {
+      URL.revokeObjectURL(url);
     }
   }
   function accept(value: string) {
@@ -275,6 +324,7 @@ export default function Signing({
         pending.current.bytes,
         value,
         pending.current.address,
+        pending.current.scheme,
       );
       pending.current.resolve({ id: 1, signature: sig });
       pending.current = null;
@@ -365,8 +415,44 @@ export default function Signing({
           <>
             <p className="muted">
               For ML-DSA, Falcon and rotating keys, which browser wallets cannot
-              sign yet.
+              sign yet. Use the current official Subtensor SDK CLI with{' '}
+              <code>btcli call --help</code> support for{' '}
+              <code>--expected-call-hash</code>.
             </p>
+            <details className="technical-review">
+              <summary>Set up or migrate an external signer</summary>
+              <p>
+                Create and register keys only on your trusted signer machine. A
+                new quantum key has a new address; a coldkey swap is a separate
+                delayed migration of balance, stake and subnet ownership. It
+                does not replace a multisig member in place.
+              </p>
+              <pre className="code-box">
+                {
+                  'btcli wallet new-coldkey --help\nbtcli wallet register --help\nbtcli wallet announce-coldkey-swap --help\nbtcli wallet swap-check --help\nbtcli wallet swap-coldkey --help'
+                }
+              </pre>
+              <p>
+                Same-address PQ binding from{' '}
+                <a
+                  href="https://github.com/RaoFoundation/subtensor/pull/3397"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  PR 3397
+                </a>{' '}
+                remains a draft, separate from shipped hashed accounts. Do not
+                bind a multisig treasury as a single-key account. Never enter a
+                seed or recovery phrase here.
+              </p>
+              <a
+                href="https://github.com/RaoFoundation/subtensor/tree/main/sdk/python"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Official SDK and installation instructions
+              </a>
+            </details>
             <label>
               Co-signer
               <Choice
@@ -386,9 +472,20 @@ export default function Signing({
                 ))}
               </Choice>
             </label>
-            {cli?.signer === address ? (
+            {cli?.signer === address && cli.cancel === cancelAction ? (
               <>
                 <pre className="code-box">{cli.command}</pre>
+                <button
+                  className="button outline"
+                  onClick={() => download(cli.filename, cli.argsJson, true)}
+                >
+                  Download call arguments
+                </button>
+                <details className="technical-review">
+                  <summary>Exact external call</summary>
+                  <code>{cli.callHex}</code>
+                  <p>Expected outer call hash: {cli.callHash}</p>
+                </details>
                 <button
                   className="button outline"
                   onClick={() =>
@@ -407,12 +504,16 @@ export default function Signing({
                 disabled={
                   busy ||
                   !address ||
-                  cancelAction ||
+                  !!proposal.attempt ||
                   proposal.status !== 'proposed'
                 }
                 onClick={prepareCli}
               >
-                {busy ? 'Preparing…' : 'Prepare btcli approval'}
+                {busy
+                  ? 'Preparing…'
+                  : cancelAction
+                    ? 'Prepare btcli cancellation'
+                    : 'Prepare btcli approval / execution'}
               </button>
             )}
           </>
@@ -469,7 +570,7 @@ export default function Signing({
           </>
         ) : (
           <label>
-            Vault sr25519 co-signer address
+            Vault sr25519 / ed25519 co-signer address
             <input
               value={address}
               disabled={busy}
@@ -480,13 +581,7 @@ export default function Signing({
         )}
         {qr && payload && (
           <div className="qr-surface">
-            <QrDisplayPayload
-              address={address}
-              cmd={6}
-              genesisHash={payload.genesisHash}
-              payload={qr}
-              size={260}
-            />
+            <QrDisplay value={qr} size={260} />
             <button
               className="text-button"
               onClick={() =>
@@ -506,6 +601,22 @@ export default function Signing({
                 Scan signature
               </button>
             )}
+            <label>
+              Import signature QR photo
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(event) => {
+                  void importSignaturePhoto(event.target.files?.[0]);
+                  event.target.value = '';
+                }}
+              />
+            </label>
+            <p className="muted">
+              Signature images are decoded locally and verified against this
+              exact signing request. Seed and recovery QR codes are never
+              needed.
+            </p>
             <label>
               Or paste signed response
               <input

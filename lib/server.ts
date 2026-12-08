@@ -4,6 +4,7 @@ import {
   createHash,
   randomBytes,
 } from 'node:crypto';
+import { readAuthority, CLASSICAL } from '@/server/workspace-authority';
 import { join } from 'node:path';
 import { openPostgres, openSqlite, type Database } from '@/server/db';
 import type { Workspace } from './domain';
@@ -98,13 +99,49 @@ export async function identity(request: Request) {
   const row = token
     ? await db()
         .prepare(
-          'SELECT address FROM sessions WHERE token_hash=? AND expires>?',
+          'SELECT address,credential,authority,expires FROM sessions WHERE token_hash=? AND expires>?',
         )
         .bind(tokenHash(token), Date.now())
-        .first<{ address: string }>()
+        .first<{
+          address: string;
+          credential: string;
+          authority: string;
+          expires: number | string;
+        }>()
     : null;
   if (!row) throw new HttpError(401, 'Sign in with your wallet to continue');
-  return { userId: row.address, displayName: row.address };
+  const authority = await currentAuthority(row.address);
+  if (
+    Number(row.expires) <= Date.now() ||
+    row.authority !== authority ||
+    (row.credential === 'classical'
+      ? authority !== CLASSICAL
+      : row.credential !== 'chain')
+  ) {
+    await db()
+      .prepare('DELETE FROM sessions WHERE token_hash=?')
+      .bind(tokenHash(token!))
+      .run();
+    throw new HttpError(401, 'Wallet authority changed. Sign in again.');
+  }
+  return {
+    userId: row.address,
+    displayName: row.address,
+    credential: row.credential,
+  };
+}
+export async function currentAuthority(
+  address: string,
+  network: 'finney' | 'test' = 'finney',
+) {
+  try {
+    return await readAuthority(address, network);
+  } catch {
+    throw new HttpError(
+      503,
+      'Wallet authority could not be verified. Try again shortly.',
+    );
+  }
 }
 export class HttpError extends Error {
   constructor(
@@ -191,9 +228,7 @@ export function failure(error: unknown) {
   // Plain Errors carry the app's own user-facing rule messages. Database,
   // decoding and runtime errors (subclasses or coded) stay in the server log.
   const userFacing =
-    error instanceof Error &&
-    error.constructor === Error &&
-    !('code' in error);
+    error instanceof Error && error.constructor === Error && !('code' in error);
   return Response.json(
     { error: userFacing ? error.message : 'Operation failed' },
     { status: 400 },
