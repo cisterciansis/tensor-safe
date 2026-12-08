@@ -18,7 +18,7 @@ A Safe-inspired, non-custodial Bittensor treasury workspace: a React single-page
 
 This is research-lab software, not an audited custody product. No real funds were moved during development. Hardware-device operation and a funded multi-party testnet lifecycle still need validation.
 
-Ordinary owner emission credits have no dedicated runtime event. **Automatic archive reconstruction is implemented for stable, unleased subnets on verified runtimes 454, 486 and 488.** Sync runs in 16-block durable checkpoints, checks exact fixed-point owner-cut accrual and epoch drains, and rejects lease, ownership, registration, runtime or privileged-storage transitions. The configured RPC must retain the requested archive. Unsupported intervals use an explicitly declared, independently reconciled amount and source reference. Neither path infers revenue from balance growth or an APY timer. Auto-locked credits are recorded as earned, not necessarily spendable; a payout still requires available stake. Native lease history loads 25 finalized blocks per page and follows canonical parent hashes to genesis. Exports state their loaded range; archive availability determines how far back scanning can proceed.
+Ordinary owner emission credits have no dedicated runtime event. **Automatic archive reconstruction is implemented for stable, unleased subnets on verified runtimes 454, 486, 488 and 498.** Sync runs in 16-block durable checkpoints, checks exact fixed-point owner-cut accrual and epoch drains, and rejects lease, ownership, registration, runtime or privileged-storage transitions. The configured RPC must retain the requested archive. Unsupported intervals use an explicitly declared, independently reconciled amount and source reference. Neither path infers revenue from balance growth or an APY timer. Auto-locked credits are recorded as earned, not necessarily spendable; a payout still requires available stake. Native lease history loads 25 finalized blocks per page and follows canonical parent hashes to genesis. Exports state their loaded range; archive availability determines how far back scanning can proceed.
 
 Vetoing announcements, revoking delegates and rotating keys have guided flows (see Protection). Other advanced proxy operations (announcing, delayed execution, pure proxies and beneficiary-specific calls) use reviewed SCALE calls. External accounts must supply their exact multisig preimage. Mainnet and testnet genesis hashes are pinned.
 
@@ -62,7 +62,7 @@ Without Docker: `npm ci && npm run build`, then run `PUBLIC_ORIGIN=https://your.
 - `lib/domain.ts`: strict boundary schemas, address identity, integer math, interval rules and signed-record checks.
 - `lib/chain.ts`: metadata-aware call construction, multisig lifecycle and finalized outcome verification.
 - `lib/auth.ts`: the exact sign-in and signed-change messages wallets sign, shared by browser and server.
-- `lib/accrual.ts`: bounded, runtime-allowlisted (454, 486, 488) archive reconstruction with continuity and ownership checks.
+- `lib/accrual.ts`: bounded, runtime-allowlisted (454, 486, 488, 498) archive reconstruction with continuity and ownership checks.
 - `lib/offline.ts`: metadata proofs and strict signed-payload verification.
 - `server/`: `node:http` server (`main.ts`), wallet sessions (`session.ts`), workspace commands (`workspace.ts`, `workspaces.ts`) and storage (`db.ts`: SQLite, or Postgres when `DATABASE_URL` is set). Each state update uses a version compare-and-swap and one transaction holding the audit record, settlement evidence and signed-change nonce.
 - `db/migrations`, `db/migrations-pg`: numbered SQL applied at startup.
@@ -163,3 +163,5 @@ Run `npx tsx tests/controls.integration.ts` for read-only live call encoding ver
 ## License and security
 
 Apache-2.0; see `LICENSE`. Contributions welcome: see `CONTRIBUTING.md`. Report vulnerabilities privately as described in `SECURITY.md`.
+
+Validator weight submission belongs in the validator scoring process, using the SDK’s `SetWeights`/`bt.set_weights`; timelocked commits are automatically revealed by the chain. The treasury UI manages custody and delegation, not the scoring loop. `Weights` delegates only weight-setting/commit/reveal calls; `Validate` additionally permits serving endpoints, commitments and EVM-key association. `Lock` controls conviction locks (including moving them and perpetual mode), not stake deposits/withdrawals/transfers. New grants and rotations validate the proxy enum against connected runtime metadata; deprecated historical grants remain removable. See the [official validating guide](https://www.bittensor.com/docs/guides/validating).

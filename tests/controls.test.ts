@@ -123,3 +123,51 @@ console.log(
     );
   }
 }
+
+// Current validator/lock proxy grants stay capability-gated on older runtimes.
+for (const proxyType of ['Validate', 'Weights', 'Lock'] as const) {
+  const op = operationSchema.parse({
+    kind: 'addProxy',
+    delegate: wallet(3),
+    proxyType,
+    delay: 0,
+  });
+  const grant = Object.assign((...args: unknown[]) => args, {
+    meta: { args: [{}, { type: { toString: () => 'RuntimeProxyType' } }] },
+  });
+  const api = (variants: string[]) =>
+    ({
+      tx: { proxy: { addProxy: grant } },
+      registry: {
+        createType: (type: string) => {
+          assert.equal(type, 'RuntimeProxyType');
+          return { defKeys: variants };
+        },
+      },
+    }) as unknown as Chain;
+  assert.deepEqual(callFor(api([proxyType]), op), [wallet(3), proxyType, 0]);
+  assert.throws(() => callFor(api(['Staking']), op), /cannot be granted/);
+}
+// A deprecated enum remains decodable for old records and removable, never granted.
+{
+  const proxy = { delegate: wallet(3), proxyType: 'RootWeights', delay: 0 };
+  const api = {
+    tx: {
+      proxy: {
+        addProxy: {
+          meta: { args: [{}, { type: { toString: () => 'ProxyType' } }] },
+        },
+        removeProxy: (...args: unknown[]) => args,
+      },
+    },
+    registry: { createType: () => ({ defKeys: ['RootWeights'] }) },
+  } as unknown as Chain;
+  assert.throws(
+    () => callFor(api, operationSchema.parse({ kind: 'addProxy', ...proxy })),
+    /cannot be granted/,
+  );
+  assert.deepEqual(
+    callFor(api, operationSchema.parse({ kind: 'removeProxy', ...proxy })),
+    [wallet(3), 'RootWeights', 0],
+  );
+}

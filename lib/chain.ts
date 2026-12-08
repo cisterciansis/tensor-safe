@@ -1,4 +1,5 @@
 import { controls } from './controls';
+import type { Enum } from '@polkadot/types-codec';
 import type {
   AccountInfo,
   Multisig,
@@ -112,8 +113,16 @@ export function callFor(
         op.limitPrice,
         false,
       );
-    case 'addProxy':
+    case 'addProxy': {
+      // Preserve historical grants for removal, but never create an unsupported grant.
+      const type = api.tx.proxy.addProxy.meta.args[1].type.toString();
+      const variants = api.registry.createType<Enum>(type).defKeys;
+      if (!variants.includes(op.proxyType) || op.proxyType === 'RootWeights')
+        throw Error(
+          'This proxy type cannot be granted on the selected runtime',
+        );
       return api.tx.proxy.addProxy(op.delegate, op.proxyType, op.delay);
+    }
     case 'removeProxy':
       return api.tx.proxy.removeProxy(op.delegate, op.proxyType, op.delay);
     case 'rejectAnnouncement':
