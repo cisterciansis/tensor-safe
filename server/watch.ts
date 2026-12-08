@@ -5,9 +5,14 @@
 // (WATCHER=0 elsewhere). Outbox workers use database leases and retry durably.
 import { blockAlerts, formatAlert, type Alert } from '@/lib/alerts';
 import { connect } from '@/lib/chain';
-import { accountAddress, accountKey, type Account } from '@/lib/domain';
+import {
+  accountAddress,
+  accountKey,
+  blockSchema,
+  type Account,
+} from '@/lib/domain';
 import { ORIGIN, db, unseal } from '@/lib/server';
-import { webhooks } from './alerts';
+import { webhooks, setAlertBackground } from './alerts';
 import { dispatchAlert, enqueueAlert } from './outbox';
 import type { Database } from './db';
 
@@ -20,11 +25,15 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 let cache:
-  | { at: number; networks: Record<Network, Map<string, Watch[]>> }
+  | {
+      database: Database;
+      at: number;
+      networks: Record<Network, Map<string, Watch[]>>;
+    }
   | undefined;
 /** Watched account keys per network, from workspaces with alerts on. */
 async function watched(network: Network) {
-  if (!cache || Date.now() - cache.at > TTL) {
+  if (!cache || cache.database !== db() || Date.now() - cache.at > TTL) {
     const rows = await db()
       .prepare(
         'SELECT a.workspace_id,a.webhooks,w.state FROM alerts a JOIN workspaces w ON w.id=a.workspace_id WHERE a.enabled=1',
@@ -66,7 +75,7 @@ async function watched(network: Network) {
       )
       .bind(Date.now() - 7 * 86_400_000)
       .run();
-    cache = { at: Date.now(), networks };
+    cache = { database: db(), at: Date.now(), networks };
   }
   return cache.networks[network];
 }
@@ -206,6 +215,7 @@ async function follow(network: Network) {
 
 /** One finalized-head subscription per network, reconnecting with backoff. */
 export function startWatcher() {
+  setAlertBackground('continuous');
   // Independent of RPC health: persisted deliveries continue during chain outages.
   void (async () => {
     for (;;) {
@@ -234,4 +244,68 @@ export function startWatcher() {
       }
     })();
   console.log('Watcher following finalized blocks on finney and test');
+}
+
+/** Finite HTTP polling for a real scheduler. Never invoked by a visitor request.
+ * The host must supply request-local database/key context before calling this.
+ * Injectable I/O permits offline regression checks without changing policy.
+ */
+export async function runScheduledAlerts(
+  io = { connect, blockAlerts, dispatchAlert },
+) {
+  const result = { blocks: 0, deliveries: 0, failedNetworks: [] as Network[] };
+  const drain = async () => {
+    for (let n = 0; n < 4; n++) {
+      try {
+        if (!(await io.dispatchAlert(db()))) break;
+        result.deliveries++;
+      } catch {
+        console.error('Scheduled alert delivery failed; retained for retry');
+        break;
+      }
+    }
+  };
+  await drain(); // Retry persisted jobs even if chain RPC is unavailable.
+  for (const network of ['finney', 'test'] as const) {
+    let api: Awaited<ReturnType<typeof connect>> | undefined;
+    try {
+      const map = await watched(network);
+      if (!map.size) continue;
+      api = await io.connect(network, true);
+      const hash = await api.rpc.chain.getFinalizedHead();
+      const target = blockSchema.parse(
+        (await api.rpc.chain.getHeader(hash)).number.toNumber(),
+      );
+      const row = await db()
+        .prepare('SELECT height FROM watch_cursor WHERE network=?')
+        .bind(network)
+        .first<{ height: number | string }>();
+      let last = row ? blockSchema.parse(Number(row.height)) : target - 1;
+      if (target - last > BACKFILL) {
+        console.warn(
+          `Scheduled watcher ${network}: gap exceeds ${BACKFILL} blocks`,
+        );
+        last = target - BACKFILL;
+      }
+      // Bound each invocation. Remaining backlog is resumed at the next trigger.
+      const end = Math.min(target, last + 8);
+      while (last < end) {
+        const height = last + 1;
+        const observed = await io.blockAlerts(api, height, new Set(map.keys()));
+        for (const alert of observed.alerts)
+          for (const watch of map.get(accountKey(alert.account)) ?? [])
+            await notify(network, height, observed.hash, alert, watch);
+        await advanceWatchCursor(db(), network, height);
+        last = height;
+        result.blocks++;
+      }
+    } catch {
+      result.failedNetworks.push(network);
+      console.error(`Scheduled watcher ${network} failed; cursor retained`);
+    } finally {
+      await api?.disconnect().catch(() => {});
+    }
+  }
+  await drain();
+  return result;
 }

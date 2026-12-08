@@ -5,6 +5,7 @@ import { Tau } from '@/components/tau';
 import { short } from '@/components/copyable';
 import { isSignInMessage } from '@/lib/auth';
 import { connectWallet, signMessage, useWallets, walletName } from './wallets';
+import { LegacyExport } from './legacy-export';
 import { ChainSignIn } from './chain-sign-in';
 
 async function post(path: string, body: unknown) {
@@ -114,6 +115,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
           </div>
         )}
         <ChainSignIn onSignedIn={onSignedIn} />
+        {import.meta.env.VITE_SITES_HOST === '1' && <LegacyExport />}
         {error && (
           <p className="error-box" role="alert">
             {error}

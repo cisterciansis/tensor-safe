@@ -29,3 +29,7 @@
 **/*.db-*
 **/node_modules
 **/.DS_Store
+
+# Downloadable offline signer and its instructions are part of the UI build.
+!scripts/pq-offline.py
+!docs/pq-offline.md

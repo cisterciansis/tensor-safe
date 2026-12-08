@@ -9,7 +9,8 @@ import {
   type ChainEvent,
 } from '../lib/alerts';
 import { accountKey } from '../lib/domain';
-import { pinnedAddress, publicAddress, webhookSchema } from '../server/alerts';
+import { pinnedAddress, publicAddress } from '../server/alerts-node';
+import { webhookSchema } from '../server/alerts';
 
 // Public unicast passes; private, loopback, link-local, metadata, CGNAT,
 // multicast, documentation and IPv6 translation/mapped forms never do.

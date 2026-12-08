@@ -6,11 +6,11 @@ import { randomUUID } from 'node:crypto';
 import { changeMessage, payloadHash } from '../lib/auth';
 process.env.DATABASE_PATH = ':memory:';
 delete process.env.DATABASE_URL;
-const { openStore, db, ORIGIN, identity, tokenHash, seal } =
-  await import('../lib/server');
+const { db, ORIGIN, identity, tokenHash, seal } = await import('../lib/server');
 const { challenge, signIn } = await import('../server/session');
 const { updateWorkspace } = await import('../server/workspace');
 const { setAuthorityReader } = await import('../server/workspace-authority');
+const { openStore } = await import('../server/db-node');
 await openStore();
 const alice = new Keyring({ type: 'sr25519', ss58Format: 42 }).addFromUri(
   '//Alice',

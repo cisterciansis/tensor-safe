@@ -5,8 +5,8 @@ import {
   randomBytes,
 } from 'node:crypto';
 import { readAuthority, CLASSICAL } from '@/server/workspace-authority';
-import { join } from 'node:path';
-import { openPostgres, openSqlite, type Database } from '@/server/db';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { Database } from '@/server/db';
 import type { Workspace } from './domain';
 
 // The one origin users reach the app on. Sign-in and signed changes bind it,
@@ -23,11 +23,18 @@ const KEY = process.env.DATA_KEY
   ? Buffer.from(process.env.DATA_KEY, 'base64')
   : undefined;
 if (KEY && KEY.length !== 32) throw Error('DATA_KEY must be 32 bytes, base64');
+const storeContext = new AsyncLocalStorage<{
+  database: Database;
+  key: Buffer | undefined;
+}>();
+const currentKey = () =>
+  storeContext.getStore() ? storeContext.getStore()!.key : KEY;
 const SEALED = 'enc:v1:';
 export function seal(text: string, binding: string) {
-  if (!KEY) return text;
+  const key = currentKey();
+  if (!key) return text;
   const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', KEY, iv).setAAD(
+  const cipher = createCipheriv('aes-256-gcm', key, iv).setAAD(
     Buffer.from(binding),
   );
   const body = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
@@ -36,16 +43,17 @@ export function seal(text: string, binding: string) {
   );
 }
 export function unseal(stored: string, binding: string) {
+  const key = currentKey();
   if (!stored.startsWith(SEALED)) {
     // Fail closed: an encrypted store never accepts a plaintext row.
-    if (KEY) throw Error('Unsealed record in an encrypted store');
+    if (key) throw Error('Unsealed record in an encrypted store');
     return stored;
   }
-  if (!KEY) throw Error('DATA_KEY is required to read this store');
+  if (!key) throw Error('DATA_KEY is required to read this store');
   const raw = Buffer.from(stored.slice(SEALED.length), 'base64');
   if (raw.length < 28) throw Error('Sealed record is truncated');
   // A full 16-byte tag only: GCM would otherwise accept truncated tags.
-  const decipher = createDecipheriv('aes-256-gcm', KEY, raw.subarray(0, 12), {
+  const decipher = createDecipheriv('aes-256-gcm', key, raw.subarray(0, 12), {
     authTagLength: 16,
   })
     .setAAD(Buffer.from(binding))
@@ -66,19 +74,24 @@ export const auditBinding = (
 ) => `${workspace}:audit:${row}:${version}:${actor}:${action}`;
 
 let database: Database | undefined;
-/** Opens storage and applies migrations; call once before serving requests. */
-export async function openStore() {
-  const root = process.env.DB_DIR ?? join(process.cwd(), 'db');
-  database = process.env.DATABASE_URL
-    ? await openPostgres(process.env.DATABASE_URL, join(root, 'migrations-pg'))
-    : openSqlite(
-        process.env.DATABASE_PATH ?? 'data/tensor-safe.db',
-        join(root, 'migrations'),
-      );
+/** Node bootstrap fallback; Workers use a request-local binding and key. */
+export function setStore(value: Database) {
+  database = value;
+}
+export function withStore<T>(
+  value: Database,
+  work: () => T,
+  dataKey?: string,
+): T {
+  const key = dataKey ? Buffer.from(dataKey, 'base64') : undefined;
+  if (key && key.length !== 32)
+    throw Error('DATA_KEY must be 32 bytes, base64');
+  return storeContext.run({ database: value, key }, work);
 }
 export function db() {
-  if (!database) throw Error('Storage is not open');
-  return database;
+  const value = storeContext.getStore()?.database ?? database;
+  if (!value) throw Error('Storage is not open');
+  return value;
 }
 
 export const tokenHash = (token: string) =>

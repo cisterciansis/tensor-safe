@@ -205,10 +205,11 @@ await assert.rejects(
 // Actual handlers + migrated store, injecting only the unavailable RPC transport.
 process.env.DATABASE_PATH = ':memory:';
 process.env.PUBLIC_ORIGIN = 'http://localhost:3000';
-const { openStore, db: store, identity } = await import('../lib/server');
+const { db: store, identity } = await import('../lib/server');
 const { chainChallenge, chainSignIn, setChainLoginChain } =
   await import('../server/chain-login');
 const { setAuthorityReader } = await import('../server/workspace-authority');
+const { openStore } = await import('../server/db-node');
 await openStore();
 let latestAuthority = 'classical';
 setAuthorityReader(async () => latestAuthority);

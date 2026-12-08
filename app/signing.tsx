@@ -1,4 +1,6 @@
 'use client';
+import pqCompanion from '../scripts/pq-offline.py?raw';
+import pqInstructions from '../docs/pq-offline.md?raw';
 import { TransactionReview } from './transaction-review';
 import { Tau } from '@/components/tau';
 import { Choice } from '@/lib/choices';
@@ -481,6 +483,38 @@ export default function Signing({
                 >
                   Download call arguments
                 </button>
+                <button
+                  className="button outline"
+                  onClick={() =>
+                    download(
+                      cli.filename.replace('.json', '-offline.json'),
+                      cli.offlineHandoff,
+                    )
+                  }
+                >
+                  Download air-gapped PQ handoff
+                </button>
+                <button
+                  className="button outline"
+                  onClick={() => download('pq-offline.py', pqCompanion, true)}
+                >
+                  Download offline companion
+                </button>
+                <button
+                  className="text-button"
+                  onClick={() =>
+                    download('pq-offline-instructions.md', pqInstructions, true)
+                  }
+                >
+                  Download offline instructions
+                </button>
+                <p className="muted">
+                  Use the included <code>scripts/pq-offline.py</code> companion
+                  on separate online and offline machines. It uses the official
+                  SDK’s native PQ format. Transfer request and proof files; keep
+                  wallet keys on the offline machine. Standard Vault QR does not
+                  support this PQ format.
+                </p>
                 <details className="technical-review">
                   <summary>Exact external call</summary>
                   <code>{cli.callHex}</code>
