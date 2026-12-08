@@ -4,13 +4,13 @@ A Safe-inspired, non-custodial Bittensor treasury workspace: a React single-page
 
 ## What works
 
-- Wallet sign-in (Sr25519/Ed25519 message signature), wallet-address members with owner/manager/viewer roles, and append-only audit events.
+- Wallet sign-in (Sr25519/Ed25519 message or a finalized Finney transaction proof), wallet-address members with owner/manager/viewer roles, and append-only audit events.
 - Wallet-signed accounts, contacts and cap tables, re-verified in every browser and required before payouts.
 - Deterministic multisig creation/import, finalized balance/proxy/approval inspection, configuration export.
 - TAO transfers, same-subnet alpha transfers, limit-price staking/unstaking, proxy add/remove, advanced SCALE calls and atomic batches.
 - Existing on-chain multisig preimage import, approval, final execution, depositor cancellation and failed/cancelled proposal rebuild.
 - Injected wallet signing, including Ledger accounts exposed by compatible extensions. No direct USB transport.
-- Polkadot Vault command-6 proof-carrying QR, sr25519 signature scanning/pasting, strict verification, nonce/runtime/era checks and payload export.
+- Polkadot Vault command-6 proof-carrying QR, sr25519/ed25519 signature scanning, photo import and pasting, strict verification, nonce/runtime/era checks and payload export.
 - Private ownership revisions, exact integer allocations, immutable interval reservations and finalized settlement reconciliation.
 - Native lease/crowdloan inspection with contributor shares, pending dividends and paginated payout history and event-identified JSON export. Protocol dividends never become private payables.
 
@@ -18,11 +18,13 @@ A Safe-inspired, non-custodial Bittensor treasury workspace: a React single-page
 
 This is research-lab software, not an audited custody product. No real funds were moved during development. Hardware-device operation and a funded multi-party testnet lifecycle still need validation.
 
-Ordinary owner emission credits have no dedicated runtime event. **Automatic archive reconstruction is implemented for stable, unleased subnets on verified runtimes 454, 486 and 488.** Sync runs in 16-block durable checkpoints, checks exact fixed-point owner-cut accrual and epoch drains, and rejects lease, ownership, registration, runtime or privileged-storage transitions. The configured RPC must retain the requested archive. Unsupported intervals use an explicitly declared, independently reconciled amount and source reference. Neither path infers revenue from balance growth or an APY timer. Auto-locked credits are recorded as earned, not necessarily spendable; a payout still requires available stake. Native lease history loads 25 finalized blocks per page and follows canonical parent hashes to genesis. Exports state their loaded range; archive availability determines how far back scanning can proceed.
+Ordinary owner emission credits have no dedicated runtime event. **Automatic archive reconstruction is implemented for stable, unleased subnets on verified runtimes 454, 486, 488 and 498.** Sync runs in 16-block durable checkpoints, checks exact fixed-point owner-cut accrual and epoch drains, and rejects lease, ownership, registration, runtime or privileged-storage transitions. The configured RPC must retain the requested archive. Unsupported intervals use an explicitly declared, independently reconciled amount and source reference. Neither path infers revenue from balance growth or an APY timer. Auto-locked credits are recorded as earned, not necessarily spendable; a payout still requires available stake. Native lease history loads 25 finalized blocks per page and follows canonical parent hashes to genesis. Exports state their loaded range; archive availability determines how far back scanning can proceed.
 
 Vetoing announcements, revoking delegates and rotating keys have guided flows (see Protection). Other advanced proxy operations (announcing, delayed execution, pure proxies and beneficiary-specific calls) use reviewed SCALE calls. External accounts must supply their exact multisig preimage. Mainnet and testnet genesis hashes are pinned.
 
-Workspace roles never grant on-chain signing authority. Sign-in needs a browser wallet that signs messages; ML-DSA, Falcon and rotating keys can't sign in yet, so their owners sign in with any ordinary account and approve multisig actions with btcli.
+Workspace identity follows Finney for every session, including workspaces containing testnet accounts. Classical sign-in requires a current, unbound classical authority. Each authenticated request checks finalized authority again. A changed authority invalidates the session; unavailable or stale RPC state suspends access. Existing classical cookies go through the same check. PQ, rotating and offline wallets can sign in using a direct finalized Finney remark and a browser-held private challenge secret. This is a public transaction with a fee. The SDK does not currently support arbitrary message signatures from PQ wallets.
+
+For account, contact and cap-table changes, choose **On-chain approval** to authorize the exact change with your wallet. A public digest binds the origin, action, funding network, account, payload, nonce and expiry. Use the funding network for account and agreement changes, and Finney for shared contacts. The app independently checks the canonical receipt when reading a signed record. Historical receipts require an RPC that retains the block and associated events; loss of archive access can prevent verification. A new key binding does not rewrite existing approvals.
 
 ## Run locally
 
@@ -62,7 +64,7 @@ Without Docker: `npm ci && npm run build`, then run `PUBLIC_ORIGIN=https://your.
 - `lib/domain.ts`: strict boundary schemas, address identity, integer math, interval rules and signed-record checks.
 - `lib/chain.ts`: metadata-aware call construction, multisig lifecycle and finalized outcome verification.
 - `lib/auth.ts`: the exact sign-in and signed-change messages wallets sign, shared by browser and server.
-- `lib/accrual.ts`: bounded, runtime-allowlisted (454, 486, 488) archive reconstruction with continuity and ownership checks.
+- `lib/accrual.ts`: bounded, runtime-allowlisted (454, 486, 488, 498) archive reconstruction with continuity and ownership checks.
 - `lib/offline.ts`: metadata proofs and strict signed-payload verification.
 - `server/`: `node:http` server (`main.ts`), wallet sessions (`session.ts`), workspace commands (`workspace.ts`, `workspaces.ts`) and storage (`db.ts`: SQLite, or Postgres when `DATABASE_URL` is set). Each state update uses a version compare-and-swap and one transaction holding the audit record, settlement evidence and signed-change nonce.
 - `db/migrations`, `db/migrations-pg`: numbered SQL applied at startup.
@@ -85,11 +87,13 @@ Runtime upgrades require fresh proposal review. Pending old-runtime proposals ma
 
 ## Quantum-safe wallets (subtensor#3220)
 
-Support for the ML-DSA-65, Falcon-512/1024 and rotating ("hashed") wallet types is built in and switches on per network from runtime metadata. Mainnet and testnet run runtime 488, where the quantum-safe multisig calls are live; the derivation is checked against the v488 source and its golden vector. Nothing falls back to a weaker path. Rotating-wallet registration waits for governance to enable hashed accounts (`HashedAccountsEnabled` is still false).
+The app understands ML-DSA-65, Falcon-512/1024 and rotating ("hashed") receiving descriptors and the off-curve multisig format from subtensor#3220; this is address and account support, not browser PQ signing. Derivation is checked against the v488 source and its golden vector. Network capabilities and registration state are read from runtime metadata and finalized storage; unsupported operations do not fall back to a weaker path. Rotating-wallet registration requires governance to enable hashed accounts.
 
 - **Addresses.** Every address field accepts SS58 or a `tao_` receiving address (60 or 103 characters). A `tao_` address is checksum-verified and resolved to its permanent account; the descriptor is kept with the contact or signer. Paying, adding as a co-signer, or granting a proxy to a `tao_` account requires its finalized registration on that network.
-- **Quantum-safe multisig.** New accounts can use the registration-free off-curve derivation (`Multisig.*_safe`), which no raw Sr25519/Ed25519 key can sign for. The derivation is identity: stored accounts without a mode stay legacy and are never reinterpreted. The server refuses to record a safe account on a network without the safe calls. Only a quorum that always includes quantum-resistant members is quantum-resistant.
-- **Signing.** Browser wallets, Ledger and Vault only sign standard Sr25519/Ed25519 keys. Other members get an exact `btcli call Multisig.approve_as_multi[_safe]` hash approval from the review dialog; the final approval, which must carry the full call, is submitted in-app by a browser-capable co-signer.
+- **Off-curve multisig.** New accounts can use the registration-free off-curve derivation (`Multisig.*_safe`), which no raw Sr25519/Ed25519 key can sign for. The derivation is identity: stored accounts without a mode stay legacy and are never reinterpreted. The server refuses to record a safe account on a network without the safe calls. Only a quorum that always includes quantum-resistant members is quantum-resistant.
+- **Signing.** Extensions support standard Sr25519/Ed25519; Vault command-6 QR supports standard Sr25519/Ed25519 with camera, local photo import or pasted signatures. Ledger requires a compatible extension. External members receive a full `Multisig.as_multi[_safe]` (or depositor-only cancellation) JSON handoff with an expected outer call hash. An all-PQ quorum can execute externally using a compatible official SDK CLI, then reconcile finalized hashes in-app. No hardware/PQ device round trip has been validated. See [external signing and migration](docs/external-signing.md).
+
+**Proposed same-address PQ migration (subtensor#3397).** As checked on December 8, 2026, [PR3397](https://github.com/RaoFoundation/subtensor/pull/3397) is an open, unmerged draft targeting runtime 501. The sampled finalized runtimes were Finney 498 and testnet 499. Neither exposed `PqKeys` or `CheckPqBinding`. These are dated observations, not activation assumptions. The draft adds PQ key binding, rolling commitments, seed-proof recovery and an EC freeze. Binding makes an account reject classical transaction signatures. The app checks the outer signing member against finalized `EcFrozen`, `PqKeyOf` and `PqCommitmentOf` when present and refuses incomplete policy metadata or unavailable reads. It does not generate PQ keys, migrate accounts, produce seed proofs or sign PQ transactions. Ledger-derived recovery proofs do not establish Ledger PQ signing support. Migrating a derived treasury to a single bound key can change its threshold custody model and is not offered as a normal multisig upgrade.
 
 `lib/wallets.ts` holds the formats; `tests/wallets.test.ts` checks them against the runtime and SDK golden vectors.
 
@@ -137,16 +141,16 @@ Before any approval, the review lists risk signals for the proposal. Warnings co
 
 ## Alerts
 
-Owners get a message when something security-relevant finalizes on a workspace account, in time to act inside a time-delayed proxy's window (veto with `proxy.rejectAnnouncement`, revoke the delegate):
+The watcher queues notifications for finalized events on workspace accounts durably. Events can still be missed beyond the backfill window, and webhook delivery can exhaust retries. Monitor the chain independently when a delayed proxy needs a timely veto (veto with `proxy.rejectAnnouncement`, revoke the delegate):
 
 - `proxy.Announced` for the account (highest priority): delegate, call hash and the block it becomes executable (announcement height plus that delegate's delay from `proxy.proxies`).
 - `proxy.ProxyAdded` / `ProxyRemoved`, and `proxy.ProxyExecuted` when a proxy call ran for the account.
 - `multisig.NewMultisig`, `MultisigApproval`, `MultisigExecuted` (ok or failed) and `MultisigCancelled`.
 - `balances.Transfer` out of the account.
 
-In Settings, the owner turns alerts on and adds up to 3 `https://` webhook URLs (Discord, Slack or any JSON endpoint; Telegram through a bot-relay URL). Members see only whether alerts are on. URLs are bearer secrets: sealed with `DATA_KEY`, never shown to members or logged. Each POST carries `content` and `text` (the same short message) and a structured `event`. The server resolves the host, refuses private, loopback, link-local, metadata and other non-public IPv4/IPv6 ranges, connects to the checked address, follows no redirects and gives up after 5 s. **Send test** checks the setup.
+In Settings, the owner turns alerts on and adds up to 3 `https://` webhook URLs (Discord, Slack or any JSON endpoint; Telegram through a bot-relay URL). Members see whether alerts are on and redacted delivery status; only owners can view destinations or retry failed deliveries. URLs are bearer secrets: sealed with `DATA_KEY`, never shown to members or logged. Each POST carries `content` and `text` (the same short message), a structured `event`, and a stable `deliveryId` for receiver deduplication. The server resolves the host, refuses private, loopback, link-local, metadata and other non-public IPv4/IPv6 ranges, connects to the checked address, follows no redirects and gives up after 5 s. **Send test** checks the setup.
 
-The watcher (`server/watch.ts`) follows finalized heads with one WebSocket per network and processes every block in order. It stores the last block per network and backfills after a restart or reconnect, up to 300 blocks; a longer gap is logged and skipped. Deliveries are deduplicated per (network, block, event, webhook) in the database. With several app instances, run the watcher in one only (`WATCHER=0` on the others). While the app is open, the browser also follows the current workspace's accounts and shows a toast, plus a browser notification if you allow it.
+The watcher (`server/watch.ts`) follows finalized heads with one WebSocket per network and processes every block in order. It stores the last block per network and backfills after a restart or reconnect, up to 300 blocks; a longer gap is logged and skipped. Events enter the durable outbox before the block cursor advances, deduplicated per (workspace, network, block, event, webhook). Payloads are sealed with `DATA_KEY`; the queue stores a hash of the destination, never its URL. Delivery uses an expiring 60-second lease, retries from 30 seconds up to 1 hour between attempts, and stops after 12 attempts. Settings shows queue counts and the latest 10 attempts; owners can retry failed jobs. Disabling alerts or removing a destination cancels queued delivery when it is next claimed. Successful and cancelled records are retained for 7 days; pending and failed jobs remain. Delivery is at least once: a crash after HTTP acceptance can cause a duplicate, so receivers should deduplicate `deliveryId`. The retry worker runs independently of RPC health while `WATCHER` is enabled. Existing delivery records from before migration 0005 cannot be recovered because they contain no payload. With several app instances, run the watcher in one only (`WATCHER=0` on the others). While the app is open, the browser also follows the current workspace's accounts and shows a toast, plus a browser notification if you allow it.
 
 Public nodes prune state after a few hundred blocks. If a delegate's delay at the announcement block is no longer available, the current `proxy.proxies` value is used.
 
@@ -161,3 +165,5 @@ Run `npx tsx tests/controls.integration.ts` for read-only live call encoding ver
 ## License and security
 
 Apache-2.0; see `LICENSE`. Contributions welcome: see `CONTRIBUTING.md`. Report vulnerabilities privately as described in `SECURITY.md`.
+
+Validator weight submission belongs in the validator scoring process, using the SDK’s `SetWeights`/`bt.set_weights`; timelocked commits are automatically revealed by the chain. The treasury UI manages custody and delegation, not the scoring loop. `Weights` delegates only weight-setting/commit/reveal calls; `Validate` additionally permits serving endpoints, commitments and EVM-key association. `Lock` controls conviction locks (including moving them and perpetual mode), not stake deposits/withdrawals/transfers. New grants and rotations validate the proxy enum against connected runtime metadata; deprecated historical grants remain removable. See the [official validating guide](https://www.bittensor.com/docs/guides/validating).

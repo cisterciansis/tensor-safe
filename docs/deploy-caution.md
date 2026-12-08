@@ -65,7 +65,7 @@ caution apps get                # lifecycle, DNS target, deployment ID
 3. Each holder runs `caution secret send-shard`. The app is locked until the threshold is met.
 4. When `https://<subdomain>/` answers, run `caution verify` again. It must print `TLS certificate binding verified`. Commit `.caution/trusted_hashes.json`.
 5. Run smoke checks. `GET /` should return 200 with HTML, and `GET /api/workspaces` should return 401. `/.well-known/caution/health` and `/attestation` are platform routes.
-6. Check the client-IP path. The rate limiter keys on the first `X-Forwarded-For` hop, set by enclave Caddy (`TRUST_PROXY=1`).
+6. Check the client-IP path. The rate limiter keys on the right-most `X-Forwarded-For` hop, set by enclave Caddy (`TRUST_PROXY=1`).
    - Send 21 `POST /api/session/challenge` requests within a minute, each with a different forged `X-Forwarded-For`. You should get a 429. If you do not, the header can be forged, so remove `TRUST_PROXY`.
    - Then send 20 requests from one network and 1 from another. If the second network gets a 429, every client shares one address and the sign-in limit is global.
 

@@ -47,10 +47,13 @@ export function isSignInMessage(
   const issuedAt = (lines[8] ?? '').slice('Issued At: '.length);
   const expiresAt = (lines[9] ?? '').slice('Expiration Time: '.length);
   const issued = Date.parse(issuedAt);
+  const expires = Date.parse(expiresAt);
   return (
     signInMessage({ ...expected, issuedAt, expiresAt }) === message &&
     Math.abs(issued - now) < 5 * 60_000 &&
-    Date.parse(expiresAt) - issued <= SIGN_IN_TTL_MS
+    expires > now &&
+    expires > issued &&
+    expires - issued <= SIGN_IN_TTL_MS
   );
 }
 
@@ -169,13 +172,32 @@ export function parseChange(message: string): Change | null {
   }
 }
 
-export const attestationSchema = z
+const walletAttestation = z
   .object({
     message: z.string().min(1).max(2000),
-    signature: z.string().regex(/^0x[0-9a-f]{128}$/),
     signer: z.string().min(3).max(64),
+    signature: z.string().regex(/^0x[0-9a-f]{128}$/),
   })
   .strict();
+export const attestationSchema = z.union([
+  walletAttestation,
+  walletAttestation
+    .omit({ signature: true })
+    .extend({
+      remark: z
+        .object({
+          blockHash: z.string().regex(/^0x[0-9a-f]{64}$/),
+          extrinsicIndex: z.number().int().nonnegative().max(0xffffffff),
+        })
+        .strict(),
+    })
+    .strict(),
+]);
+export const changeRemark = (message: string) =>
+  blake2AsHex(
+    stringToU8a('Tensor Safe workspace approval v1\n' + message),
+    256,
+  );
 export type Attestation = z.infer<typeof attestationSchema>;
 
 /**
@@ -193,6 +215,7 @@ export function checkAttestation(
     network: Change['network'];
     origin?: string;
     signers?: string[];
+    verifiedRemarks?: ReadonlySet<string>;
   },
 ) {
   if (!attestation) return false;
@@ -207,10 +230,12 @@ export function checkAttestation(
     c.signer === attestation.signer &&
     (!expected.signers || expected.signers.includes(c.signer)) &&
     c.payload === payloadHash(expected.command) &&
-    verifyWalletSignature(
-      attestation.message,
-      attestation.signature,
-      attestation.signer,
-    )
+    ('remark' in attestation
+      ? expected.verifiedRemarks?.has(payloadHash(attestation)) === true
+      : verifyWalletSignature(
+          attestation.message,
+          attestation.signature,
+          attestation.signer,
+        ))
   );
 }

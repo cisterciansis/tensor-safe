@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { ownerCredit, type OwnerState } from '../lib/accrual';
+import { ownerCredit, runtimeForCode, type OwnerState } from '../lib/accrual';
 const state: OwnerState = {
   spec: 454,
   pending: '100',
@@ -113,6 +113,32 @@ assert.equal(
   0n,
 );
 assert.throws(() => ownerCredit(sn73, sn73v488, 9392080));
+// Runtime 498 adds separate gamma shares without changing owner-slot rounding.
+assert.equal(
+  runtimeForCode(
+    '0x40d46b2ecf0242659b043822302ba9a9932ef7839bf65ef349706747c911121d',
+  ),
+  498,
+);
+assert.equal(
+  ownerCredit(
+    { ...sn41, spec: 498 },
+    {
+      ...sn41,
+      spec: 498,
+      pending: '0',
+      epoch: 9392106,
+      accrued: '1089047076726397',
+    },
+    9392106,
+  ),
+  35999999640n,
+);
+assert.throws(() => ownerCredit(sn73v488, { ...sn73v488, spec: 498 }, 9392080));
+assert.throws(() =>
+  ownerCredit({ ...sn73, spec: 498 }, { ...sn73, spec: 498 }, 9392080),
+);
+assert.throws(() => runtimeForCode('0x' + '0'.repeat(64)));
 console.log(
-  'PASS runtime 454/486/488 fixed-point rounding, epoch credit, running total, disabled emission and unsupported interval rejection',
+  'PASS runtime 454/486/488/498 fixed-point rounding, epoch credit, running total, disabled emission and unsupported interval rejection',
 );

@@ -1,4 +1,5 @@
 'use client';
+import { ChangeProof } from './change-proof';
 import { Choice } from '@/lib/choices';
 import { useState, useRef, useEffect } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
@@ -58,6 +59,8 @@ export default function Forms({
   onClose,
   onSave,
   signer,
+  verifiedRemarks,
+  chainCredential = false,
 }: {
   kind: FormKind;
   workspace: Workspace | null;
@@ -66,6 +69,8 @@ export default function Forms({
   onSave: (command: unknown) => Promise<unknown>;
   /** The signed-in wallet, which signs changes that decide where money goes. */
   signer?: string;
+  verifiedRemarks?: ReadonlySet<string>;
+  chainCredential?: boolean;
 }) {
   const [name, setName] = useState(''),
     [network, setNetwork] = useState<'finney' | 'test'>('test'),
@@ -112,6 +117,12 @@ export default function Forms({
     [existing, setExisting] = useState(false),
     [automatic, setAutomatic] = useState(true),
     [progress, setProgress] = useState('');
+  const [chainApproval, setChainApproval] = useState(chainCredential);
+  const [approval, setApproval] = useState<{
+    message: string;
+    signer: string;
+    command: { action: string };
+  }>();
   const stopped = useRef(false),
     chosen = useRef(false);
   useEffect(
@@ -253,6 +264,10 @@ export default function Forms({
       issuedAt: new Date(now).toISOString(),
       expiresAt: new Date(now + 5 * 60_000).toISOString(),
     });
+    if (chainApproval) {
+      setApproval({ message, signer, command });
+      return;
+    }
     return {
       ...command,
       attestation: {
@@ -359,6 +374,7 @@ export default function Forms({
                 id: workspace.id,
                 accounts: workspace.accounts,
                 origin: location.origin,
+                verifiedRemarks,
               },
               cap,
             )
@@ -411,6 +427,7 @@ export default function Forms({
           };
           break;
       }
+      if (!command) return;
       await onSave(command);
       onClose();
     } catch (e) {
@@ -466,6 +483,30 @@ export default function Forms({
       </Choice>
     </label>
   );
+  if (approval)
+    return (
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) onClose();
+        }}
+      >
+        <DialogContent className="flow-dialog">
+          <DialogHeader>
+            <DialogTitle>Approve workspace change</DialogTitle>
+          </DialogHeader>
+          <ChangeProof
+            message={approval.message}
+            signer={approval.signer}
+            onCancel={() => setApproval(undefined)}
+            onSave={async (attestation) => {
+              await onSave({ ...approval.command, attestation });
+              onClose();
+            }}
+          />
+        </DialogContent>
+      </Dialog>
+    );
   return (
     <Dialog
       open
@@ -536,7 +577,7 @@ export default function Forms({
                     setAccountMode('safe');
                   }}
                 >
-                  Quantum-safe
+                  Off-curve
                 </button>
                 <button
                   type="button"
@@ -553,7 +594,7 @@ export default function Forms({
                 {safeSupport === undefined
                   ? 'Checking network support…'
                   : !safeSupport
-                    ? 'Quantum-safe addresses turn on automatically once this network enables them. Standard matches every existing Bittensor multisig.'
+                    ? 'Off-curve derivation protects the shared address. Each member’s signing key has its own security properties. Standard matches every existing Bittensor multisig.'
                     : accountMode === 'safe'
                       ? 'No raw key can sign for this address, so it pairs with ML-DSA and Falcon co-signers. Every co-signer’s btcli must use safe mode.'
                       : 'Use Standard to import an existing multisig.'}
@@ -825,13 +866,19 @@ export default function Forms({
           )}
           {kind === 'distribution' && (
             <>
+              <p className="muted">
+                A zero-revenue interval closes in the ledger without a
+                transaction. Its source and ownership revision remain in the
+                audit export.
+              </p>
               <label className="cancel-choice">
                 <input
                   type="checkbox"
                   checked={automatic}
                   onChange={(e) => setAutomatic(e.target.checked)}
                 />
-                Reconstruct owner credits from archive (runtime 454, unleased)
+                Reconstruct owner credits from the archive (verified runtimes,
+                unleased subnets)
               </label>
               {automatic && (
                 <>
@@ -1013,6 +1060,9 @@ export default function Forms({
                         'Any',
                         'Owner',
                         'Staking',
+                        'Validate',
+                        'Weights',
+                        'Lock',
                         'Transfer',
                         'NonTransfer',
                         'NonFungible',
@@ -1115,6 +1165,20 @@ export default function Forms({
               </label>
             </>
           )}
+          {['account', 'agreement', 'revision', 'contact'].includes(kind) && (
+            <label>
+              Approval method
+              <Choice
+                value={chainApproval ? 'chain' : 'message'}
+                onChange={(e) => setChainApproval(e.target.value === 'chain')}
+              >
+                <option value="message">Wallet message · no fee</option>
+                <option value="chain">
+                  On-chain approval · PQ or offline wallet
+                </option>
+              </Choice>
+            </label>
+          )}
           {error && (
             <p role="alert" className="error-box">
               {error}
@@ -1126,7 +1190,15 @@ export default function Forms({
               : kind === 'transaction'
                 ? 'Review & save proposal'
                 : kind === 'distribution'
-                  ? 'Reserve interval & create proposal'
+                  ? (
+                      automatic
+                        ? workspace?.agreements.find(
+                            (a) => a.id === agreementId,
+                          )?.accrual?.amount === '0'
+                        : /^0(?:\.0{1,9})?$/.test(amount)
+                    )
+                    ? 'Close zero-revenue interval'
+                    : 'Reserve interval & create proposal'
                   : 'Save'}
           </button>
         </form>

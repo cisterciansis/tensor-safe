@@ -58,6 +58,18 @@ assert.equal(
     now,
   };
   assert.equal(isSignInMessage(login, expected), true);
+  for (const expired of [
+    '2026-10-27T23:59:00.000Z',
+    '2026-10-28T00:00:30.000Z',
+  ]) {
+    assert.equal(
+      isSignInMessage(
+        login.replace('2026-10-28T00:10:00.000Z', expired),
+        expected,
+      ),
+      false,
+    );
+  }
   assert.equal(
     isSignInMessage(login, { ...expected, origin: 'https://evil.example' }),
     false,

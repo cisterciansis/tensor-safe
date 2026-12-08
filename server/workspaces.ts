@@ -21,7 +21,11 @@ export async function listWorkspaces(request: Request) {
     return Response.json(
       {
         workspaces: rows.results,
-        user: { id: user.userId, name: user.displayName },
+        user: {
+          id: user.userId,
+          name: user.displayName,
+          credential: user.credential,
+        },
       },
       { headers: noCache },
     );

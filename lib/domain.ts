@@ -284,6 +284,9 @@ export const operationSchema = z.discriminatedUnion('kind', [
         'Any',
         'NonTransfer',
         'Staking',
+        'Validate',
+        'Weights',
+        'Lock',
         'Registration',
         'Transfer',
         'SmallTransfer',
@@ -368,8 +371,8 @@ export type Distribution = {
   allocations: (Owner & { amount: string })[];
   provenance: 'declared' | 'finalized';
   source: string;
-  proposalId: string;
-  status: 'reserved' | 'paid';
+  proposalId?: string;
+  status: 'reserved' | 'paid' | 'closed';
   evidence?: string;
 };
 export type Proposal = {
@@ -384,6 +387,7 @@ export type Proposal = {
   createdAt: string;
   status: 'proposed' | 'finalized' | 'cancelled' | 'failed';
   external?: boolean;
+  openingTimepoint?: { height: number; index: number };
   distributionId?: string;
   evidence?: string;
   attempt?: { hash: string; signer: string; expires: number; nonce: string };
@@ -475,7 +479,7 @@ export const commandSchema = z.discriminatedUnion('action', [
       id: idSchema,
       agreementId: idSchema,
       toBlock: blockSchema,
-      amount: positiveUnits,
+      amount: unitsSchema,
       source: z.string().trim().min(8).max(1000),
     })
     .strict(),
@@ -538,6 +542,7 @@ export const signedCommands = {
 export type SigningContext = {
   id: string;
   accounts: Account[];
+  verifiedRemarks?: ReadonlySet<string>;
   origin?: string;
 };
 const signerAddresses = (a: Account) => a.signers.map((s) => s.address);
@@ -554,6 +559,7 @@ const verify = (
     command,
     network,
     origin: ctx.origin,
+    verifiedRemarks: ctx.verifiedRemarks,
     signers,
   });
 /** An account record must be signed by one of its own co-signers. */
@@ -623,10 +629,26 @@ export function distributionSnapshot(
   toBlock: number,
   amount: string,
   source: string,
+  provenance: Distribution['provenance'] = 'declared',
 ): Distribution {
+  unitsSchema.parse(amount);
+  if (provenance === 'declared' && agreement.accrual)
+    throw Error(
+      'Distribute the finalized accrual checkpoint before declaring another interval',
+    );
   const last = previous
     .filter((d) => d.agreementId === agreement.id)
     .reduce((n, d) => Math.max(n, d.toBlock), agreement.startBlock);
+  if (
+    provenance === 'finalized' &&
+    (!agreement.accrual ||
+      agreement.accrual.fromBlock !== last ||
+      agreement.accrual.toBlock !== toBlock ||
+      agreement.accrual.amount !== amount)
+  )
+    throw Error(
+      'Distribution must exactly consume the finalized accrual checkpoint',
+    );
   if (toBlock <= last)
     throw Error('This interval is already reserved or closed');
   const revision = [...agreement.revisions]
@@ -646,11 +668,16 @@ export function distributionSnapshot(
     fromBlock: last,
     toBlock,
     amount,
-    allocations: allocate(amount, revision.owners),
-    provenance: 'declared',
+    allocations:
+      amount === '0'
+        ? ownersSchema
+            .parse(revision.owners)
+            .map((owner) => ({ ...owner, amount: '0' }))
+        : allocate(amount, revision.owners),
+    provenance,
     source,
-    proposalId: id,
-    status: 'reserved',
+    ...(amount === '0' ? {} : { proposalId: id }),
+    status: amount === '0' ? 'closed' : 'reserved',
   };
 }
 export const proposalSchema = z
@@ -666,6 +693,10 @@ export const proposalSchema = z
     createdAt: z.iso.datetime(),
     status: z.enum(['proposed', 'finalized', 'cancelled', 'failed']),
     external: z.boolean().optional(),
+    openingTimepoint: z
+      .object({ height: blockSchema, index: blockSchema })
+      .strict()
+      .optional(),
     distributionId: idSchema.optional(),
     evidence: z.string().max(200).optional(),
     attempt: z
@@ -686,18 +717,34 @@ export const distributionSchema = z
     revisionId: idSchema,
     fromBlock: blockSchema,
     toBlock: blockSchema,
-    amount: positiveUnits,
+    amount: unitsSchema,
     allocations: z
       .array(ownerSchema.extend({ amount: unitsSchema }))
       .min(1)
       .max(64),
     provenance: z.enum(['declared', 'finalized']),
     source: z.string().max(1000),
-    proposalId: idSchema,
-    status: z.enum(['reserved', 'paid']),
+    proposalId: idSchema.optional(),
+    status: z.enum(['reserved', 'paid', 'closed']),
     evidence: z.string().max(200).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((d, ctx) => {
+    if (
+      d.status === 'closed'
+        ? d.amount !== '0' ||
+          d.allocations.some((a) => a.amount !== '0') ||
+          d.proposalId !== undefined ||
+          d.evidence !== undefined
+        : d.amount === '0' || !d.proposalId
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'A zero-revenue closure has no payment proposal or transaction evidence',
+      });
+    }
+  });
 export const workspaceSchema = z
   .object({
     id: idSchema,
@@ -729,7 +776,11 @@ export const responseSchema = z
       )
       .optional(),
     user: z
-      .object({ id: z.string().max(200), name: z.string().max(300) })
+      .object({
+        id: z.string().max(200),
+        name: z.string().max(300),
+        credential: z.enum(['classical', 'chain']).optional(),
+      })
       .strict()
       .optional(),
     audit: z

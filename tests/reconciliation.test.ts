@@ -34,10 +34,14 @@ const event = (section: string, method: string, data: unknown[] = []) => ({
   phase: { isApplyExtrinsic: true, asApplyExtrinsic: { toNumber: () => 0 } },
   event: { section, method, data },
 });
-const executed = (ok: boolean, hash = 'hash') =>
+const timepoint = (height: number, index: number) => ({
+  height: { toNumber: () => height },
+  index: { toNumber: () => index },
+});
+const executed = (ok: boolean, hash = 'hash', when = timepoint(90, 2)) =>
   event('multisig', 'MultisigExecuted', [
     scalar(a),
-    {},
+    when,
     scalar(accountAddress(account)),
     scalar(hash),
     { isOk: ok },
@@ -117,7 +121,14 @@ assert.equal(
 assert.equal(
   (
     await reconcile(
-      chain([event('multisig', 'MultisigApproval', [scalar('hash')])]),
+      chain([
+        event('multisig', 'MultisigApproval', [
+          scalar(a),
+          timepoint(90, 2),
+          scalar(accountAddress(account)),
+          scalar('hash'),
+        ]),
+      ]),
       account,
       reserved,
       'block',
@@ -135,6 +146,98 @@ await assert.rejects(() =>
     'tx',
   ),
 );
+const imported: Proposal = {
+  ...p,
+  external: true,
+  openingTimepoint: { height: 90, index: 2 },
+};
+assert.equal(
+  (await reconcile(chain([executed(true)]), account, imported, 'block', 'tx'))
+    .outcome,
+  'executed',
+);
+for (const ok of [true, false]) {
+  for (const when of [timepoint(89, 2), timepoint(90, 1)]) {
+    await assert.rejects(
+      () =>
+        reconcile(
+          chain([executed(ok, 'hash', when)]),
+          account,
+          imported,
+          'block',
+          'tx',
+        ),
+      /No multisig outcome/,
+    );
+  }
+}
+const legacyImport = { ...p, external: true };
+await assert.rejects(
+  () =>
+    reconcile(chain([executed(true)]), account, legacyImport, 'block', 'tx'),
+  /no opening timepoint/,
+);
+// Legacy reserved attempts remain recoverable because their exact tx hash is pinned.
+assert.equal(
+  (
+    await reconcile(
+      chain([executed(true)]),
+      account,
+      { ...reserved, external: true },
+      'block',
+      'tx',
+    )
+  ).outcome,
+  'executed',
+);
+const cancelled = (when: ReturnType<typeof timepoint>) =>
+  event('multisig', 'MultisigCancelled', [
+    scalar(a),
+    when,
+    scalar(accountAddress(account)),
+    scalar('hash'),
+  ]);
+await assert.rejects(
+  () =>
+    reconcile(
+      chain([cancelled(timepoint(89, 2))]),
+      account,
+      { ...imported, attempt: reserved.attempt },
+      'block',
+      'tx',
+    ),
+  /No multisig outcome/,
+);
+assert.equal(
+  (
+    await reconcile(
+      chain([cancelled(timepoint(90, 2))]),
+      account,
+      { ...imported, attempt: reserved.attempt },
+      'block',
+      'tx',
+    )
+  ).outcome,
+  'cancelled',
+);
+await assert.rejects(
+  () =>
+    reconcile(
+      chain([
+        event('multisig', 'MultisigApproval', [
+          scalar(a),
+          timepoint(89, 2),
+          scalar(accountAddress(account)),
+          scalar('hash'),
+        ]),
+      ]),
+      account,
+      { ...imported, attempt: reserved.attempt },
+      'block',
+      'tx',
+    ),
+  /No multisig outcome/,
+);
 console.log(
-  'PASS finalized exact-call matching, failed nested dispatch, approval-versus-payment and unrelated-failure rejection',
+  'PASS finalized exact-call/timepoint matching, legacy import safety, nested dispatch, and approval-versus-payment',
 );

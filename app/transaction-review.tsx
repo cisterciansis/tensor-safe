@@ -199,7 +199,8 @@ export function TransactionReview({
                   label="delegate"
                 />{' '}
                 (call hash <Copyable value={op.callHash} label="call hash" />
-                ), so it can never execute.
+                ). This removes the pending announcement; the delegate can
+                announce it again while its proxy permission remains.
               </>
             ) : op.kind === 'removeProxies' ? (
               <>

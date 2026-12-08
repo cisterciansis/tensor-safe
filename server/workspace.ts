@@ -2,7 +2,7 @@ import { runtimeForCode, scanOwnerCredits } from '@/lib/accrual';
 import { verifySignedExtrinsic } from '@/lib/offline';
 import { blake2AsHex } from '@polkadot/util-crypto';
 import type { Option } from '@polkadot/types';
-import type { AccountInfo } from '@polkadot/types/interfaces';
+import type { AccountInfo, Multisig } from '@polkadot/types/interfaces';
 import { z } from 'zod';
 import {
   accountAddress,
@@ -22,6 +22,7 @@ import {
   failure,
   readWorkspace,
   HttpError,
+  currentAuthority,
   noCache,
   ORIGIN,
   auditBinding,
@@ -45,6 +46,11 @@ import {
   safeCalls,
   hashedRegistration,
 } from '@/lib/chain';
+import {
+  verifyChangeReceipt,
+  verifyWorkspaceReceipts,
+} from '@/lib/change-receipts';
+import { authorityChain, proofAuthority } from './workspace-authority';
 type Command = z.infer<typeof commandSchema>;
 /**
  * A money-critical change must carry the signed-in wallet's signature over
@@ -52,13 +58,14 @@ type Command = z.infer<typeof commandSchema>;
  * with a fresh nonce and short expiry. Returns the nonce insert so replay
  * fails inside the same transaction.
  */
-function assertSigned(
+async function assertSigned(
   command: Command & { attestation: Attestation },
   workspace: string,
+  mutation: string,
   signer: string,
   network: 'finney' | 'test' | 'any',
   authorised?: string[],
-): Statement {
+): Promise<Statement> {
   const { attestation, ...unsigned } = command;
   // Only the server attaches signatures to records; never accept nested ones.
   if (canonical(unsigned).includes('"attestation":'))
@@ -88,13 +95,41 @@ function assertSigned(
     !/^[0-9a-f]{32}$/.test(c.nonce) ||
     !(issued <= now + 60_000) ||
     !(expires > now) ||
-    expires - issued > CHANGE_TTL_MS ||
-    !verifyWalletSignature(attestation.message, attestation.signature, signer)
+    expires <= issued ||
+    expires - issued > CHANGE_TTL_MS
   )
     throw new HttpError(403, 'Wallet signature does not match this change');
+  if ('remark' in attestation) {
+    const proofNetwork = network === 'test' ? 'test' : 'finney';
+    const chain = await authorityChain(proofNetwork);
+    const proof = await verifyChangeReceipt(chain, attestation);
+    const authority = await currentAuthority(signer, proofNetwork);
+    if (authority !== (await proofAuthority(chain, proof, signer)))
+      throw new HttpError(
+        403,
+        'Wallet authority changed or differs on the funding network.',
+      );
+  } else if (
+    !verifyWalletSignature(
+      attestation.message,
+      attestation.signature,
+      signer,
+    ) ||
+    (await currentAuthority(signer)) !== 'classical' ||
+    (network === 'test' &&
+      (await currentAuthority(signer, network)) !== 'classical')
+  )
+    throw new HttpError(
+      403,
+      'This wallet requires a finalized change approval.',
+    );
+  if (Date.now() >= expires)
+    throw new HttpError(403, 'Change approval expired.');
   return db()
-    .prepare('INSERT INTO signed_nonces(nonce,expires) VALUES(?,?)')
-    .bind(c.nonce, expires);
+    .prepare(
+      'INSERT INTO signed_nonces(nonce,expires) SELECT ?,? WHERE EXISTS(SELECT 1 FROM workspaces WHERE id=? AND mutation=?)',
+    )
+    .bind(c.nonce, expires, workspace, mutation);
 }
 // Rotating (tao_) accounts must be registered on the network before they
 // receive funds or roles. Contacts are only an address book. Fails closed.
@@ -198,10 +233,25 @@ export async function updateWorkspace(request: Request, id: string) {
     const mutation = crypto.randomUUID();
     let evidence: string | undefined;
     const statements: Statement[] = [];
-    const signing = { id, accounts: w.accounts, origin: ORIGIN };
+    const signing = {
+      id,
+      accounts: w.accounts,
+      origin: ORIGIN,
+      verifiedRemarks: new Set<string>(),
+    };
+    const checkReceipts = async (records: { attestation?: Attestation }[]) => {
+      const verified = await verifyWorkspaceReceipts(
+        records.flatMap((r) =>
+          r.attestation && 'remark' in r.attestation ? [r.attestation] : [],
+        ),
+        authorityChain,
+      );
+      for (const proof of verified) signing.verifiedRemarks.add(proof);
+    };
     // Cap tables hang off a funding account whose own signature must verify.
-    const verifiedFunding = (accountId: string) => {
+    const verifiedFunding = async (accountId: string) => {
       const account = w.accounts.find((a) => a.id === accountId);
+      if (account) await checkReceipts([account]);
       if (!account || !accountSigned(signing, account))
         throw new HttpError(403, 'Funding account is not wallet-signed');
       return {
@@ -212,9 +262,10 @@ export async function updateWorkspace(request: Request, id: string) {
     switch (command.action) {
       case 'addAccount':
         statements.push(
-          assertSigned(
+          await assertSigned(
             command,
             id,
+            mutation,
             user.userId,
             command.account.network,
             command.account.signers.map((s) => s.address),
@@ -241,7 +292,9 @@ export async function updateWorkspace(request: Request, id: string) {
         });
         break;
       case 'addContact':
-        statements.push(assertSigned(command, id, user.userId, 'any'));
+        statements.push(
+          await assertSigned(command, id, mutation, user.userId, 'any'),
+        );
         if (w.contacts.length >= 500) throw Error('Contact limit reached');
         if (
           w.contacts.some(
@@ -256,11 +309,12 @@ export async function updateWorkspace(request: Request, id: string) {
         });
         break;
       case 'addAgreement': {
-        const funding = verifiedFunding(command.agreement.accountId);
+        const funding = await verifiedFunding(command.agreement.accountId);
         statements.push(
-          assertSigned(
+          await assertSigned(
             command,
             id,
+            mutation,
             user.userId,
             funding.network,
             funding.signers,
@@ -283,11 +337,12 @@ export async function updateWorkspace(request: Request, id: string) {
       case 'reviseAgreement': {
         const a = w.agreements.find((a) => a.id === command.id);
         if (!a) throw Error('Unknown agreement');
-        const funding = verifiedFunding(a.accountId);
+        const funding = await verifiedFunding(a.accountId);
         statements.push(
-          assertSigned(
+          await assertSigned(
             command,
             id,
+            mutation,
             user.userId,
             funding.network,
             funding.signers,
@@ -359,6 +414,8 @@ export async function updateWorkspace(request: Request, id: string) {
         const a = w.agreements.find((a) => a.id === command.agreementId);
         if (!a) throw Error('Unknown agreement');
         // Payout recipients come from the cap table: it must verify here too.
+        await verifiedFunding(a.accountId);
+        await checkReceipts([a, ...a.revisions]);
         if (!agreementSigned(signing, a))
           throw new HttpError(
             403,
@@ -390,8 +447,13 @@ export async function updateWorkspace(request: Request, id: string) {
           toBlock,
           amount,
           source,
+          accrued ? 'finalized' : 'declared',
         );
-        if (accrued) d.provenance = 'finalized';
+        if (d.status === 'closed') {
+          delete a.accrual;
+          w.distributions.push(d);
+          break;
+        }
         const operations = d.allocations
           .filter((v) => BigInt(v.amount) > 0n)
           .map((v) => ({
@@ -422,26 +484,40 @@ export async function updateWorkspace(request: Request, id: string) {
         api = await connect(account.network, true);
         const call = api.registry.createType('Call', command.callHex);
         const callHash = blake2AsHex(call.toU8a());
+        const existing = w.proposals.find(
+          (p) =>
+            p.accountId === account.id &&
+            p.callHash === callHash &&
+            p.status === 'proposed',
+        );
         if (
-          w.proposals.some(
-            (p) =>
-              p.accountId === account.id &&
-              p.callHash === callHash &&
-              p.status === 'proposed',
-          )
+          existing &&
+          (!existing.external || existing.openingTimepoint || existing.attempt)
         )
           throw Error('This call is already in the workspace');
-        const pending = (await api.query.multisig.multisigs(
+        const at = await api.at(await api.rpc.chain.getFinalizedHead());
+        const pending = (await at.query.multisig.multisigs(
           accountAddress(account),
           callHash,
-        )) as Option<never>;
+        )) as Option<Multisig>;
         if (pending.isNone)
           throw Error('No pending on-chain multisig matches this preimage');
+        const when = pending.unwrap().when;
+        const openingTimepoint = {
+          height: when.height.toNumber(),
+          index: when.index.toNumber(),
+        };
+        // Explicit re-import binds legacy records to the currently pending instance.
+        if (existing) {
+          existing.openingTimepoint = openingTimepoint;
+          break;
+        }
         w.proposals.push({
           id: command.id,
           accountId: account.id,
           title: command.title,
           external: true,
+          openingTimepoint,
           operations: [{ kind: 'custom', callHex: call.toHex() }],
           callHex: call.toHex(),
           callHash,
@@ -574,6 +650,8 @@ export async function updateWorkspace(request: Request, id: string) {
           command.blockHash,
           command.extrinsicHash,
         );
+        if ('openingTimepoint' in result && result.openingTimepoint)
+          p.openingTimepoint = result.openingTimepoint;
         if (result.outcome === 'executed') {
           evidence = result.evidence;
           p.status = 'finalized';
@@ -659,6 +737,12 @@ export async function updateWorkspace(request: Request, id: string) {
           mutation,
         ),
     );
+    // Later account/runtime validation may also wait on RPC after assertSigned.
+    if ('attestation' in command) {
+      const approval = parseChange(command.attestation.message);
+      if (!approval || Date.now() >= Date.parse(approval.expiresAt))
+        throw new HttpError(403, 'Change approval expired.');
+    }
     const results = await db().batch([update, ...statements]);
     if (results[0].meta.changes !== 1)
       throw new HttpError(

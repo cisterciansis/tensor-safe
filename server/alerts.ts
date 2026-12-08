@@ -7,6 +7,7 @@ import { BlockList, isIP } from 'node:net';
 import { z } from 'zod';
 import { plainName } from '@/lib/alerts';
 import { idSchema } from '@/lib/domain';
+import { deliveryStatus, retryAlerts } from './outbox';
 import {
   HttpError,
   body,
@@ -110,7 +111,7 @@ const settingsSchema = z
  * failure), 5 s overall, and the response body is never read.
  */
 export async function deliver(url: string, payload: unknown) {
-  const target = new URL(url);
+  const target = new URL(webhookSchema.parse(url));
   const address = await pinnedAddress(target.hostname);
   const family = isIP(address);
   const data = Buffer.from(JSON.stringify(payload));
@@ -185,6 +186,7 @@ export async function getAlerts(request: Request, id: string) {
       {
         enabled: Boolean(row?.enabled),
         count: urls.length,
+        delivery: await deliveryStatus(db(), id),
         ...(w.role === 'owner' ? { webhooks: urls } : {}),
       },
       { headers: noCache },
@@ -232,6 +234,22 @@ export async function testAlerts(request: Request, id: string) {
       ),
     );
     return Response.json({ results }, { headers: noCache });
+  } catch (e) {
+    return failure(e);
+  }
+}
+
+export async function retryFailedAlerts(request: Request, id: string) {
+  try {
+    await owned(request, id, true);
+    z.object({})
+      .strict()
+      .parse(await body(request));
+    const result = await retryAlerts(db(), id);
+    return Response.json(
+      { retried: result.meta.changes },
+      { headers: noCache },
+    );
   } catch (e) {
     return failure(e);
   }

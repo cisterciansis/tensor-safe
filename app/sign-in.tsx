@@ -5,6 +5,7 @@ import { Tau } from '@/components/tau';
 import { short } from '@/components/copyable';
 import { isSignInMessage } from '@/lib/auth';
 import { connectWallet, signMessage, useWallets, walletName } from './wallets';
+import { ChainSignIn } from './chain-sign-in';
 
 async function post(path: string, body: unknown) {
   const response = await fetch(path, {
@@ -112,14 +113,15 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
             ))}
           </div>
         )}
+        <ChainSignIn onSignedIn={onSignedIn} />
         {error && (
           <p className="error-box" role="alert">
             {error}
           </p>
         )}
         <p className="notice-text">
-          Signing in proves you control the address. It never grants spending
-          authority: only your multisig’s on-chain threshold can move funds.
+          Workspace access follows your finalized Finney wallet authority. After
+          a key binding, use a finalized wallet proof to sign in.
         </p>
       </section>
     </main>

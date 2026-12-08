@@ -63,6 +63,32 @@ try {
     }),
   );
   assert.equal(child.method.method, 'setChildren');
+  for (const proxyType of ['Validate', 'Weights', 'Lock'] as const) {
+    const grant = callFor(
+      api,
+      operationSchema.parse({
+        kind: 'addProxy',
+        delegate: hotkey,
+        proxyType,
+        delay: 0,
+      }),
+    );
+    assert.equal(grant.method.args[1].toString(), proxyType);
+    assert.deepEqual(
+      api.tx.proxy.addProxy.meta.args.map((a) => a.name.toString()),
+      ['delegate', 'proxyType', 'delay'],
+    );
+    const revoke = callFor(
+      api,
+      operationSchema.parse({
+        kind: 'removeProxy',
+        delegate: hotkey,
+        proxyType,
+        delay: 0,
+      }),
+    );
+    assert.equal(revoke.method.method, 'removeProxy');
+  }
   console.log(
     `PASS all guided controls against live runtime ${api.runtimeVersion.specVersion.toString()}, exact identity bytes and child revocation encoding; no broadcast`,
   );
