@@ -443,6 +443,7 @@ try {
     count: 1,
     webhooks: [secret],
     delivery: { counts: {}, recent: [] },
+    runtime: { webhooks: 'public-https', background: 'off' },
   });
   const seen = await fetch(origin + alerts, {
     headers: { Cookie: bobSession },
@@ -453,6 +454,7 @@ try {
     enabled: true,
     count: 1,
     delivery: { counts: {}, recent: [] },
+    runtime: { webhooks: 'public-https', background: 'off' },
   });
   assert.doesNotMatch(seenText, /secret-token/);
   const eve = (await signIn(keyring.addFromUri('//Eve'))).cookie;

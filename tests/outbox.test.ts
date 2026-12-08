@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { openSqlite, openPostgres } from '../server/db';
 
 process.env.DATA_KEY = randomBytes(32).toString('base64');
+const { openSqlite, openPostgres } = await import('../server/db-node');
 const { seal } = await import('../lib/server');
 const { advanceWatchCursor } = await import('../server/watch');
 const {

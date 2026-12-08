@@ -36,3 +36,5 @@ Verified against upstream commit `3efc1d78cd9f64f8e27a40cada82669295782f5f`; thi
 - [Wallet setup and coldkey swap commands](https://github.com/RaoFoundation/subtensor/blob/3efc1d78cd9f64f8e27a40cada82669295782f5f/sdk/python/bittensor/cli/commands/wallet.py)
 
 - [Official Vault UOS command-6 framing](https://github.com/RaoFoundation/subtensor/blob/3efc1d78cd9f64f8e27a40cada82669295782f5f/sdk/python/bittensor/vault/uos.py)
+
+For native ML-DSA/Falcon signing on a disconnected computer, use the [PQ signed-file handoff](pq-offline.md). It is separate from the classical Vault QR format.

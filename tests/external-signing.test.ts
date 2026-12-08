@@ -118,6 +118,15 @@ const mock = {
 } as unknown as Chain;
 const full = await externalApproval(mock, account, proposal, member);
 assert.equal(full.call, 'Multisig.as_multi');
+assert.deepEqual(full.offlineHandoff, {
+  format: 'tensor-safe/pq-handoff/1',
+  network: account.network,
+  genesisHash: proposal.genesisHash,
+  signer: member,
+  callHex: full.callHex,
+  callHash: full.callHash,
+  specVersion: proposal.specVersion,
+});
 assert(full.command.includes(`--expected-call-hash ${full.callHash}`));
 assert(!full.command.includes('<your-wallet>'));
 assert.equal(

@@ -127,7 +127,14 @@ const deliverySchema = z
       .max(10),
   })
   .strict();
+const runtimeSchema = z
+  .object({
+    webhooks: z.enum(['public-https', 'providers-only']),
+    background: z.enum(['off', 'continuous', 'scheduled']),
+  })
+  .strict();
 const responseSchema = z.object({
+  runtime: runtimeSchema.optional(),
   error: z.string().optional(),
   details: z.array(z.string()).optional(),
   enabled: z.boolean().optional(),
@@ -166,6 +173,7 @@ export function AlertSettings({ workspace }: { workspace: Workspace | null }) {
   const path = `/api/workspaces/${id}/alerts`;
   const [saved, setSaved] = useState({ enabled: false, count: 0 });
   const [delivery, setDelivery] = useState<z.infer<typeof deliverySchema>>();
+  const [runtime, setRuntime] = useState<z.infer<typeof runtimeSchema>>();
   const [enabled, setEnabled] = useState(false);
   const [urls, setUrls] = useState('');
   const [status, setStatus] = useState('');
@@ -181,6 +189,7 @@ export function AlertSettings({ workspace }: { workspace: Workspace | null }) {
         if (!alive) return;
         setSaved({ enabled: !!r.enabled, count: r.count ?? 0 });
         setDelivery(r.delivery);
+        setRuntime(r.runtime);
         setEnabled(!!r.enabled);
         setUrls((r.webhooks ?? []).join('\n'));
       })
@@ -207,6 +216,20 @@ export function AlertSettings({ workspace }: { workspace: Workspace | null }) {
         <span className="pill role">{saved.enabled ? 'On' : 'Off'}</span>
       </div>
       <div className="panel padded">
+        <p className="muted">
+          {runtime?.background === 'continuous'
+            ? 'Background chain monitoring and delivery retries are running on this deployment.'
+            : runtime?.background === 'scheduled'
+              ? 'Background monitoring uses an operator-configured scheduler. Delivery depends on that scheduler running.'
+              : 'Background alerts are off for this deployment. Saving webhooks or sending a test does not enable unattended chain monitoring or retries. An operator must enable a watcher or configure a scheduler; browser notifications only work while this page is open.'}
+        </p>
+        {runtime?.webhooks === 'providers-only' && (
+          <p className="muted">
+            This hosted deployment supports Discord and Slack webhook URLs only.
+            Custom endpoints require the self-hosted Node server with DNS-pinned
+            delivery.
+          </p>
+        )}
         {owner ? (
           <div className="form-stack">
             <label className="cancel-choice">

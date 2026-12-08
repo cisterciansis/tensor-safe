@@ -428,6 +428,15 @@ export async function externalApproval(
     callHex: tx.method.toHex(),
     callHash: hash,
     network: account.network,
+    offlineHandoff: {
+      format: 'tensor-safe/pq-handoff/1',
+      network: account.network,
+      genesisHash: api.genesisHash.toHex(),
+      signer,
+      callHex: tx.method.toHex(),
+      callHash: hash,
+      specVersion: api.runtimeVersion.specVersion.toNumber(),
+    },
     command: `btcli call ${spec.call} --args-file ${filename} --expected-call-hash ${hash} --network ${account.network} --no-mev-shield -w YOUR_WALLET`,
   };
 }
