@@ -4,7 +4,7 @@
 // one-step rotation. Setup and rotation are ordinary multisig proposals.
 import { useState } from 'react';
 import { ShieldAlert, ShieldCheck } from 'lucide-react';
-import { connect } from '@/lib/chain';
+import { assertClassicalOrigin, connect } from '@/lib/chain';
 import {
   accountAddress,
   accountKey,
@@ -90,8 +90,10 @@ export function Protection({
       return;
     setBusy(true);
     setMessage('Check your wallet…');
-    const api = await connect(account.network);
+    let api: Awaited<ReturnType<typeof connect>> | undefined;
     try {
+      api = await connect(account.network);
+      await assertClassicalOrigin(api, guardian.address);
       const call =
         inner.kind === 'rejectAnnouncement'
           ? api.tx.proxy.rejectAnnouncement(inner.delegate, inner.callHash)
@@ -129,7 +131,7 @@ export function Protection({
     } catch (e) {
       setMessage((e as Error).message);
     } finally {
-      await api.disconnect();
+      await api?.disconnect();
       setBusy(false);
     }
   }
@@ -147,8 +149,9 @@ export function Protection({
       <p className="muted">
         A delayed hot key can act for this account alone, but every action is
         announced first and waits out its delay. A guardian key, ideally on a
-        hardware wallet, can veto announcements or revoke every delegate
-        instantly, and can never move funds.
+        hardware wallet, can request a veto or revocation without a delay. Its
+        other permissions depend on its proxy type. An Any proxy can spend
+        funds.
       </p>
 
       {guardian && announced.length > 0 && (
@@ -231,7 +234,7 @@ export function Protection({
                 onCreate(
                   role === 'hot'
                     ? 'Add delayed hot key'
-                    : 'Add guardian (cancel-only)',
+                    : 'Add guardian (NonFungible)',
                   [
                     {
                       kind: 'addProxy',
@@ -319,13 +322,11 @@ export function Protection({
                             accountKey(a.delegate) ===
                             accountKey(rotating.delegate),
                         )
-                        .map(
-                          (a): Operation => ({
-                            kind: 'rejectAnnouncement',
-                            delegate: a.delegate,
-                            callHash: a.callHash,
-                          }),
-                        ),
+                        .map((a): Operation => ({
+                          kind: 'rejectAnnouncement',
+                          delegate: a.delegate,
+                          callHash: a.callHash,
+                        })),
                       {
                         kind: 'removeProxy',
                         delegate: rotating.delegate,

@@ -22,7 +22,7 @@ Ordinary owner emission credits have no dedicated runtime event. **Automatic arc
 
 Vetoing announcements, revoking delegates and rotating keys have guided flows (see Protection). Other advanced proxy operations (announcing, delayed execution, pure proxies and beneficiary-specific calls) use reviewed SCALE calls. External accounts must supply their exact multisig preimage. Mainnet and testnet genesis hashes are pinned.
 
-Workspace roles never grant on-chain signing authority. Sign-in needs a browser wallet that signs messages; ML-DSA, Falcon and rotating keys can't sign in yet, so their owners sign in with any ordinary account and approve multisig actions with btcli.
+Workspace roles never grant on-chain signing authority. Sign-in and signed workspace changes currently accept only Sr25519/Ed25519 message signatures. ML-DSA, Falcon and rotating keys cannot authenticate directly. A separate classical account can join a workspace when authorized, but does not inherit a PQ account's identity, co-signer permissions or ability to attest cap tables. Off-chain authentication does not enforce the chain's PQ-binding/freeze policy; on-chain signing performs a separate finalized policy check.
 
 ## Run locally
 
@@ -85,11 +85,13 @@ Runtime upgrades require fresh proposal review. Pending old-runtime proposals ma
 
 ## Quantum-safe wallets (subtensor#3220)
 
-Support for the ML-DSA-65, Falcon-512/1024 and rotating ("hashed") wallet types is built in and switches on per network from runtime metadata. Mainnet and testnet run runtime 488, where the quantum-safe multisig calls are live; the derivation is checked against the v488 source and its golden vector. Nothing falls back to a weaker path. Rotating-wallet registration waits for governance to enable hashed accounts (`HashedAccountsEnabled` is still false).
+The app understands ML-DSA-65, Falcon-512/1024 and rotating ("hashed") receiving descriptors and the off-curve multisig format from subtensor#3220; this is address and account support, not browser PQ signing. Derivation is checked against the v488 source and its golden vector. Network capabilities and registration state are read from runtime metadata and finalized storage; unsupported operations do not fall back to a weaker path. Rotating-wallet registration requires governance to enable hashed accounts.
 
 - **Addresses.** Every address field accepts SS58 or a `tao_` receiving address (60 or 103 characters). A `tao_` address is checksum-verified and resolved to its permanent account; the descriptor is kept with the contact or signer. Paying, adding as a co-signer, or granting a proxy to a `tao_` account requires its finalized registration on that network.
-- **Quantum-safe multisig.** New accounts can use the registration-free off-curve derivation (`Multisig.*_safe`), which no raw Sr25519/Ed25519 key can sign for. The derivation is identity: stored accounts without a mode stay legacy and are never reinterpreted. The server refuses to record a safe account on a network without the safe calls. Only a quorum that always includes quantum-resistant members is quantum-resistant.
-- **Signing.** Browser wallets, Ledger and Vault only sign standard Sr25519/Ed25519 keys. Other members get an exact `btcli call Multisig.approve_as_multi[_safe]` hash approval from the review dialog; the final approval, which must carry the full call, is submitted in-app by a browser-capable co-signer.
+- **Off-curve multisig.** New accounts can use the registration-free off-curve derivation (`Multisig.*_safe`), which no raw Sr25519/Ed25519 key can sign for. The derivation is identity: stored accounts without a mode stay legacy and are never reinterpreted. The server refuses to record a safe account on a network without the safe calls. Only a quorum that always includes quantum-resistant members is quantum-resistant.
+- **Signing.** The extension path supports standard Sr25519/Ed25519 accounts. Vault QR signing supports Sr25519. Ledger accounts require a compatible extension. Other members receive a `btcli call Multisig.approve_as_multi[_safe]` hash-approval command. Its wallet must support that member and runtime. Final execution needs the full call and currently requires an eligible browser-capable co-signer in-app; an all-PQ quorum has no in-app execution path. Hardware and PQ signer interoperability have not been validated on devices.
+
+**Proposed same-address PQ migration (subtensor#3397).** As checked on December 8, 2026, [PR3397](https://github.com/RaoFoundation/subtensor/pull/3397) is an open, unmerged draft targeting runtime 501. The sampled finalized Finney runtime was 498, without `PqKeys` or `CheckPqBinding`; testnet verification was rate-limited. These are dated observations, not activation assumptions. The draft adds PQ key binding, rolling commitments, seed-proof recovery and an EC freeze. Binding makes an account reject classical transaction signatures. The app checks the outer signing member against finalized `EcFrozen`, `PqKeyOf` and `PqCommitmentOf` when present and refuses incomplete policy metadata or unavailable reads. It does not generate PQ keys, migrate accounts, produce seed proofs or sign PQ transactions. Ledger-derived recovery proofs do not establish Ledger PQ signing support. Migrating a derived treasury to a single bound key can change its threshold custody model and is not offered as a normal multisig upgrade.
 
 `lib/wallets.ts` holds the formats; `tests/wallets.test.ts` checks them against the runtime and SDK golden vectors.
 
@@ -137,7 +139,7 @@ Before any approval, the review lists risk signals for the proposal. Warnings co
 
 ## Alerts
 
-Owners get a message when something security-relevant finalizes on a workspace account, in time to act inside a time-delayed proxy's window (veto with `proxy.rejectAnnouncement`, revoke the delegate):
+The watcher sends best-effort notifications for finalized events on workspace accounts. Delivery can be missed after an outage or failed webhook. Monitor the chain independently when a delayed proxy needs a timely veto (veto with `proxy.rejectAnnouncement`, revoke the delegate):
 
 - `proxy.Announced` for the account (highest priority): delegate, call hash and the block it becomes executable (announcement height plus that delegate's delay from `proxy.proxies`).
 - `proxy.ProxyAdded` / `ProxyRemoved`, and `proxy.ProxyExecuted` when a proxy call ran for the account.

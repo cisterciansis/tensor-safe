@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { encodeAddress } from '@polkadot/util-crypto';
 import { operationSchema, accountAddress } from '../lib/domain';
 import { controls, percentParts, childProportion } from '../lib/controls';
-import { assertControlAuthority, type Chain } from '../lib/chain';
+import { assertControlAuthority, callFor, type Chain } from '../lib/chain';
 const wallet = (n: number) => encodeAddress(new Uint8Array(32).fill(n), 42);
 const account = {
   id: crypto.randomUUID(),
@@ -102,3 +102,24 @@ await assertControlAuthority(mock, account, [operation]);
 console.log(
   'PASS guided call allowlist, UTF-8 limits, exact percentage encoding, child allocations and effective multisig ownership',
 );
+
+{
+  const migration = {
+    section: 'pqKeys',
+    method: 'bindWithCommitment',
+    args: {},
+  };
+  for (const decoded of [
+    migration,
+    { section: 'utility', method: 'batchAll', args: { calls: [migration] } },
+  ]) {
+    const api = {
+      tx: { pqKeys: {} },
+      registry: { createType: () => ({ toHuman: () => decoded }) },
+    } as unknown as Chain;
+    assert.throws(
+      () => callFor(api, { kind: 'custom', callHex: '0x0000' }),
+      /dedicated custody review/,
+    );
+  }
+}

@@ -47,10 +47,13 @@ export function isSignInMessage(
   const issuedAt = (lines[8] ?? '').slice('Issued At: '.length);
   const expiresAt = (lines[9] ?? '').slice('Expiration Time: '.length);
   const issued = Date.parse(issuedAt);
+  const expires = Date.parse(expiresAt);
   return (
     signInMessage({ ...expected, issuedAt, expiresAt }) === message &&
     Math.abs(issued - now) < 5 * 60_000 &&
-    Date.parse(expiresAt) - issued <= SIGN_IN_TTL_MS
+    expires > now &&
+    expires > issued &&
+    expires - issued <= SIGN_IN_TTL_MS
   );
 }
 

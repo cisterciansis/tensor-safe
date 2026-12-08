@@ -3,7 +3,7 @@ import type { Codec } from '@polkadot/types/types';
 import type { Chain } from './chain';
 import { accountKey, unitsSchema, type Agreement } from './domain';
 // Validated Finney runtimes; new code requires an explicit model review (docs/chain-research.md).
-// The owner cut is `cut / one`: 454 the global U16 SubnetOwnerCut, 486/488 slot 2 of the
+// The owner cut is `cut / one`: 454 the global U16 SubnetOwnerCut, 486/488/498 slot 2 of the
 // subnet's SubnetEmissionWeights, cross-checked against SubnetOwnerCutAccrued.
 const RUNTIMES: Record<
   number,
@@ -21,6 +21,11 @@ const RUNTIMES: Record<
   },
   488: {
     code: '0x3147daab804046184359d8a929cb333d75f490323b9e1327887a172c64eafa94',
+    one: 18446744073709551615n,
+    accrued: true,
+  },
+  498: {
+    code: '0x40d46b2ecf0242659b043822302ba9a9932ef7839bf65ef349706747c911121d',
     one: 18446744073709551615n,
     accrued: true,
   },

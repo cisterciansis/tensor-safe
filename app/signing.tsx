@@ -115,7 +115,9 @@ export default function Signing({
     .filter(
       (a, i, all) =>
         account.signers.some(
-          (s) => accountKey(s.address) === accountKey(a.address),
+          (s) =>
+            browserSignable(s.scheme, s.rotating) &&
+            accountKey(s.address) === accountKey(a.address),
         ) && all.findIndex((b) => b.address === a.address) === i,
     );
   const chosen =

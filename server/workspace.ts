@@ -2,7 +2,7 @@ import { runtimeForCode, scanOwnerCredits } from '@/lib/accrual';
 import { verifySignedExtrinsic } from '@/lib/offline';
 import { blake2AsHex } from '@polkadot/util-crypto';
 import type { Option } from '@polkadot/types';
-import type { AccountInfo } from '@polkadot/types/interfaces';
+import type { AccountInfo, Multisig } from '@polkadot/types/interfaces';
 import { z } from 'zod';
 import {
   accountAddress,
@@ -55,6 +55,7 @@ type Command = z.infer<typeof commandSchema>;
 function assertSigned(
   command: Command & { attestation: Attestation },
   workspace: string,
+  mutation: string,
   signer: string,
   network: 'finney' | 'test' | 'any',
   authorised?: string[],
@@ -93,8 +94,10 @@ function assertSigned(
   )
     throw new HttpError(403, 'Wallet signature does not match this change');
   return db()
-    .prepare('INSERT INTO signed_nonces(nonce,expires) VALUES(?,?)')
-    .bind(c.nonce, expires);
+    .prepare(
+      'INSERT INTO signed_nonces(nonce,expires) SELECT ?,? WHERE EXISTS(SELECT 1 FROM workspaces WHERE id=? AND mutation=?)',
+    )
+    .bind(c.nonce, expires, workspace, mutation);
 }
 // Rotating (tao_) accounts must be registered on the network before they
 // receive funds or roles. Contacts are only an address book. Fails closed.
@@ -215,6 +218,7 @@ export async function updateWorkspace(request: Request, id: string) {
           assertSigned(
             command,
             id,
+            mutation,
             user.userId,
             command.account.network,
             command.account.signers.map((s) => s.address),
@@ -241,7 +245,9 @@ export async function updateWorkspace(request: Request, id: string) {
         });
         break;
       case 'addContact':
-        statements.push(assertSigned(command, id, user.userId, 'any'));
+        statements.push(
+          assertSigned(command, id, mutation, user.userId, 'any'),
+        );
         if (w.contacts.length >= 500) throw Error('Contact limit reached');
         if (
           w.contacts.some(
@@ -261,6 +267,7 @@ export async function updateWorkspace(request: Request, id: string) {
           assertSigned(
             command,
             id,
+            mutation,
             user.userId,
             funding.network,
             funding.signers,
@@ -288,6 +295,7 @@ export async function updateWorkspace(request: Request, id: string) {
           assertSigned(
             command,
             id,
+            mutation,
             user.userId,
             funding.network,
             funding.signers,
@@ -422,26 +430,40 @@ export async function updateWorkspace(request: Request, id: string) {
         api = await connect(account.network, true);
         const call = api.registry.createType('Call', command.callHex);
         const callHash = blake2AsHex(call.toU8a());
+        const existing = w.proposals.find(
+          (p) =>
+            p.accountId === account.id &&
+            p.callHash === callHash &&
+            p.status === 'proposed',
+        );
         if (
-          w.proposals.some(
-            (p) =>
-              p.accountId === account.id &&
-              p.callHash === callHash &&
-              p.status === 'proposed',
-          )
+          existing &&
+          (!existing.external || existing.openingTimepoint || existing.attempt)
         )
           throw Error('This call is already in the workspace');
-        const pending = (await api.query.multisig.multisigs(
+        const at = await api.at(await api.rpc.chain.getFinalizedHead());
+        const pending = (await at.query.multisig.multisigs(
           accountAddress(account),
           callHash,
-        )) as Option<never>;
+        )) as Option<Multisig>;
         if (pending.isNone)
           throw Error('No pending on-chain multisig matches this preimage');
+        const when = pending.unwrap().when;
+        const openingTimepoint = {
+          height: when.height.toNumber(),
+          index: when.index.toNumber(),
+        };
+        // Explicit re-import binds legacy records to the currently pending instance.
+        if (existing) {
+          existing.openingTimepoint = openingTimepoint;
+          break;
+        }
         w.proposals.push({
           id: command.id,
           accountId: account.id,
           title: command.title,
           external: true,
+          openingTimepoint,
           operations: [{ kind: 'custom', callHex: call.toHex() }],
           callHex: call.toHex(),
           callHash,

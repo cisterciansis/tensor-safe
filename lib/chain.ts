@@ -19,7 +19,7 @@ import {
   type Operation,
   type Proposal,
 } from './domain';
-import { accountId } from './wallets';
+import { accountId, browserSignable } from './wallets';
 export type Chain = ApiPromise;
 type Endpoints = Record<Account['network'], { ws: string; http: string }>;
 let rpc: Endpoints = { finney: NETWORKS.finney, test: NETWORKS.test };
@@ -120,10 +120,25 @@ export function callFor(
       return api.tx.proxy.rejectAnnouncement(op.delegate, op.callHash);
     case 'removeProxies':
       return api.tx.proxy.removeProxies();
-    case 'custom':
-      return api.tx(api.registry.createType('Call', op.callHex));
+    case 'custom': {
+      const call = api.registry.createType('Call', op.callHex);
+      // Inspect runtime-decoded calls, including utility batches and proxy wrappers.
+      // Opaque hashes cannot be decoded here and still require independent review.
+      if (api.tx.pqKeys && containsPqCall(call.toHuman()))
+        throw Error(
+          'PQ key migration requires a dedicated custody review. Use the official migration tooling.',
+        );
+      return api.tx(call);
+    }
   }
 }
+function containsPqCall(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return false;
+  if ('section' in value && value.section === 'pqKeys' && 'method' in value)
+    return true;
+  return Object.values(value).some(containsPqCall);
+}
+
 export function buildCall(
   api: Chain,
   operations: Operation[],
@@ -242,6 +257,35 @@ export async function assertProposal(api: Chain, p: Proposal) {
   )
     throw Error('Proposal call does not match its immutable actions');
 }
+/** Classical signing policy mirrored from pallet-pq-keys::is_ec_allowed.
+ * Read metadata and all policy values at one checkpoint; never infer activation from a spec number.
+ */
+export async function assertClassicalOrigin(api: Chain, signer: string) {
+  const at = await api.at(await api.rpc.chain.getFinalizedHead());
+  const pq = at.query.pqKeys;
+  if (!pq) {
+    if (at.registry.signedExtensions.includes('CheckPqBinding'))
+      throw Error('Unsupported PQ policy metadata');
+    return;
+  }
+  if (
+    !at.registry.signedExtensions.includes('CheckPqBinding') ||
+    !pq.ecFrozen ||
+    !pq.pqKeyOf ||
+    !pq.pqCommitmentOf
+  )
+    throw Error('Unsupported PQ policy metadata');
+  const [freeze, key, commitment] = await Promise.all([
+    pq.ecFrozen(),
+    pq.pqKeyOf.size(signer),
+    pq.pqCommitmentOf.size(signer),
+  ]);
+  if (freeze.toJSON() !== false || !key.isZero() || !commitment.isZero())
+    throw Error(
+      'Classical signing is unavailable for this account. Use a compatible external wallet.',
+    );
+}
+
 export async function multisigCall(
   api: Chain,
   account: Account,
@@ -255,10 +299,13 @@ export async function multisigCall(
     blake2AsHex(hexToU8a(p.callHex)) !== p.callHash
   )
     throw Error('Proposal network or call hash mismatch');
-  if (
-    !account.signers.some((s) => accountKey(s.address) === accountKey(signer))
-  )
-    throw Error('Connected signer is not an owner of this multisig');
+  const member = account.signers.find(
+    (s) => accountKey(s.address) === accountKey(signer),
+  );
+  if (!member) throw Error('Connected signer is not an owner of this multisig');
+  if (!browserSignable(member.scheme, member.rotating))
+    throw Error('This signer requires an external wallet');
+  await assertClassicalOrigin(api, signer);
   if (!cancel) await assertControlAuthority(api, account, p.operations);
   const other = account.signers
     .map((s) => s.address)
@@ -272,6 +319,10 @@ export async function multisigCall(
   const pending = (stored as Option<Multisig>).isSome
     ? (stored as Option<Multisig>).unwrap()
     : null;
+  if (p.external && (!p.openingTimepoint || !sameOpening(p, pending?.when)))
+    throw Error(
+      'Imported proposal instance is unverified or changed. Re-import the pending call before signing',
+    );
   if (cancel) {
     if (
       !pending ||
@@ -351,6 +402,10 @@ export async function externalApproval(
     p.callHash,
   )) as Option<Multisig>;
   const pending = stored.isSome ? stored.unwrap() : null;
+  if (p.external && (!p.openingTimepoint || !sameOpening(p, pending?.when)))
+    throw Error(
+      'Imported proposal instance is unverified or changed. Re-import the pending call before signing',
+    );
   if (
     pending?.approvals.some(
       (a) => accountKey(a.toString()) === accountKey(signer),
@@ -411,6 +466,15 @@ export async function readAccount(api: Chain, account: Account) {
     depositFactor: api.consts.multisig.depositFactor.toString(),
   };
 }
+function sameOpening(p: Proposal, when?: Multisig['when']) {
+  return (
+    !p.external ||
+    !p.openingTimepoint ||
+    (!!when &&
+      when.height.toNumber() === p.openingTimepoint.height &&
+      when.index.toNumber() === p.openingTimepoint.index)
+  );
+}
 export async function reconcile(
   api: Chain,
   account: Account,
@@ -419,6 +483,12 @@ export async function reconcile(
   extrinsicHash: string,
 ) {
   if (api.genesisHash.toHex() !== p.genesisHash) throw Error('Wrong network');
+  // A recorded attempt pins exact signed bytes; older imports without either
+  // anchor must be explicitly re-imported, never matched to historical calls.
+  if (p.external && !p.openingTimepoint && !p.attempt)
+    throw Error(
+      'Imported proposal has no opening timepoint. Re-import the pending call before reconciliation',
+    );
   const [header, finalized] = await Promise.all([
     api.rpc.chain.getHeader(blockHash),
     api.rpc.chain.getFinalizedHead(),
@@ -464,6 +534,7 @@ export async function reconcile(
     (e: Event) =>
       e.section === 'multisig' &&
       e.method === 'MultisigCancelled' &&
+      sameOpening(p, e.data[1] as Multisig['when']) &&
       accountKey(e.data[2].toString()) ===
         accountKey(accountAddress(account)) &&
       e.data[3].toHex() === p.callHash,
@@ -477,6 +548,7 @@ export async function reconcile(
     (e: Event) =>
       e.section === 'multisig' &&
       e.method === 'MultisigExecuted' &&
+      sameOpening(p, e.data[1] as Multisig['when']) &&
       accountKey(e.data[2].toString()) ===
         accountKey(accountAddress(account)) &&
       e.data[3].toHex() === p.callHash,
@@ -486,6 +558,9 @@ export async function reconcile(
       (e: Event) =>
         e.section === 'multisig' &&
         ['NewMultisig', 'MultisigApproval'].includes(e.method) &&
+        (!p.external ||
+          (e.method === 'MultisigApproval' &&
+            sameOpening(p, e.data[1] as Multisig['when']))) &&
         e.data.some((d) => d.toString() === p.callHash),
     );
     if (approval && p.attempt?.hash === extrinsicHash)

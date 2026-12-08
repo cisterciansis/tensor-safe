@@ -118,8 +118,9 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
           </p>
         )}
         <p className="notice-text">
-          Signing in proves you control the address. It never grants spending
-          authority: only your multisig’s on-chain threshold can move funds.
+          Workspace access uses your classical wallet signature. An on-chain key
+          migration does not revoke this sign-in credential. Transactions
+          require separate approval.
         </p>
       </section>
     </main>

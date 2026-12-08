@@ -536,7 +536,7 @@ export default function Forms({
                     setAccountMode('safe');
                   }}
                 >
-                  Quantum-safe
+                  Off-curve
                 </button>
                 <button
                   type="button"
@@ -553,7 +553,7 @@ export default function Forms({
                 {safeSupport === undefined
                   ? 'Checking network support…'
                   : !safeSupport
-                    ? 'Quantum-safe addresses turn on automatically once this network enables them. Standard matches every existing Bittensor multisig.'
+                    ? 'Off-curve derivation protects the shared address. Each member’s signing key has its own security properties. Standard matches every existing Bittensor multisig.'
                     : accountMode === 'safe'
                       ? 'No raw key can sign for this address, so it pairs with ML-DSA and Falcon co-signers. Every co-signer’s btcli must use safe mode.'
                       : 'Use Standard to import an existing multisig.'}
@@ -831,7 +831,8 @@ export default function Forms({
                   checked={automatic}
                   onChange={(e) => setAutomatic(e.target.checked)}
                 />
-                Reconstruct owner credits from archive (runtime 454, unleased)
+                Reconstruct owner credits from the archive (verified runtimes,
+                unleased subnets)
               </label>
               {automatic && (
                 <>

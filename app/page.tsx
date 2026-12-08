@@ -1572,8 +1572,11 @@ function Provenance({
 }
 function QuantumBadge() {
   return (
-    <span className="badge-quantum" title="Quantum-ready multisig derivation">
-      <Atom size={12} /> Quantum-safe
+    <span
+      className="badge-quantum"
+      title="Off-curve multisig address derivation"
+    >
+      <Atom size={12} /> Off-curve
     </span>
   );
 }

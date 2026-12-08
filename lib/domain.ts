@@ -384,6 +384,7 @@ export type Proposal = {
   createdAt: string;
   status: 'proposed' | 'finalized' | 'cancelled' | 'failed';
   external?: boolean;
+  openingTimepoint?: { height: number; index: number };
   distributionId?: string;
   evidence?: string;
   attempt?: { hash: string; signer: string; expires: number; nonce: string };
@@ -666,6 +667,10 @@ export const proposalSchema = z
     createdAt: z.iso.datetime(),
     status: z.enum(['proposed', 'finalized', 'cancelled', 'failed']),
     external: z.boolean().optional(),
+    openingTimepoint: z
+      .object({ height: blockSchema, index: blockSchema })
+      .strict()
+      .optional(),
     distributionId: idSchema.optional(),
     evidence: z.string().max(200).optional(),
     attempt: z
